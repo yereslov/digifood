@@ -1,26 +1,43 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: #121214;
+  --color-surface: #1c1c1f;
+  --color-raised: #252529;
+  --color-track: #2b2b30;
+  --color-divider: rgba(255, 255, 255, 0.07);
+  --color-text: #f2f2f5;
+  --color-muted: #9898a3;
+  --color-protein: #38BDF8;
+  --color-fat: #FBBF24;
+  --color-carbs: #34D399;
+  --color-water: #38BDF8;
+  --color-deficit: #4ADE80;
+  --color-surplus: #FB923C;
+  --color-active: #A1FF4A;
+  --color-ink: #090C10;
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    @apply min-h-full overflow-x-clip bg-background scroll-smooth;
+    user-select: none;
   }
-}
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  body {
+    @apply m-0 min-h-full overflow-x-clip bg-background font-sans text-base text-text antialiased tabular-nums lining-nums;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  select,
+  a {
+    @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-active;
+  }
+
+  button:disabled {
+    @apply cursor-not-allowed opacity-40;
+  }
 }
