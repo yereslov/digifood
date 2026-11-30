@@ -35,6 +35,19 @@ const MEAL_WINDOWS: Record<MealId, string> = {
 
 const numberFormat = new Intl.NumberFormat("en");
 const makeId = () => crypto.randomUUID();
+const normalizeIntegerInput = (raw: string): string => {
+  const normalized = raw.replace(",", "").replace(/[^\d]/g, "");
+  if (normalized === "") return "";
+  return String(Number(normalized));
+};
+const normalizeDecimalInput = (raw: string): string => {
+  const normalized = raw.replace(",", ".").replace(/[^\d.]/g, "");
+  const [whole = "", ...decimalParts] = normalized.split(".");
+  const decimal = decimalParts.join("").slice(0, 2);
+  const formattedWhole = whole === "" ? "" : String(Number(whole));
+  if (decimalParts.length === 0) return formattedWhole;
+  return `${formattedWhole || "0"}.${decimal}`;
+};
 const round = (value: number) => Math.round(value);
 
 function calculateFood(food: Food | undefined, grams: number) {
@@ -488,10 +501,10 @@ export default function Dashboard() {
 
   const clampWeightInput = (raw: string): number | undefined => {
     if (raw === "") return undefined;
-    const normalized = raw.replace(",", ".");
-    const match = normalized.match(/^\d*(?:\.\d{0,2})?/);
-    if (!match || match[0] === "" || match[0] === ".") return undefined;
-    return Math.max(0, Number(match[0]));
+    const normalized = normalizeDecimalInput(raw);
+    if (normalized === "") return undefined;
+    const value = Number(normalized);
+    return Number.isFinite(value) ? Math.max(0, value) : undefined;
   };
 
   const roundWeight = (value: number) => Math.round(value * 100) / 100;
@@ -815,15 +828,18 @@ export default function Dashboard() {
                   id="daily-expenditure"
                   className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
                   type="number"
+                  inputMode="numeric"
                   min="0"
                   step="1"
                   value={dailyExpenditure}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const value = normalizeIntegerInput(event.target.value);
+                    event.target.value = value;
                     updateDay((current) => ({
                       ...current,
-                      expenditureKcal: Math.max(0, Number(event.target.value)),
-                    }))
-                  }
+                      expenditureKcal: value === "" ? 0 : Math.max(0, Number(value)),
+                    }));
+                  }}
                 />
               </article>
 
@@ -881,13 +897,16 @@ export default function Dashboard() {
                       id="custom-water"
                       className="h-11 w-full min-w-0 rounded-[11px] border border-divider bg-raised px-3 text-base tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
                       type="number"
+                      inputMode="numeric"
                       min="0"
                       step="1"
                       value={waterInput}
                       placeholder="Custom ml"
-                      onChange={(event) =>
-                        setWaterDraft({ date: selectedDate, value: event.target.value })
-                      }
+                      onChange={(event) => {
+                        const value = normalizeIntegerInput(event.target.value);
+                        event.target.value = value;
+                        setWaterDraft({ date: selectedDate, value });
+                      }}
                     />
                     <button
                       className="inline-flex h-11 shrink-0 items-center justify-center rounded-[11px] border border-divider bg-raised px-3.5 text-sm font-medium text-text transition-colors hover:bg-[#323238] disabled:cursor-not-allowed disabled:opacity-40"
@@ -925,12 +944,14 @@ export default function Dashboard() {
                   id="morning-weight"
                   className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.01"
                   value={day.weightKg ?? ""}
                   placeholder="—"
                   onChange={(event) => {
                     const next = clampWeightInput(event.target.value);
+                    event.target.value = next === undefined ? "" : normalizeDecimalInput(String(next));
                     updateDay((current) => ({
                       ...current,
                       weightKg: event.target.value === "" ? undefined : next,
@@ -1297,10 +1318,15 @@ export default function Dashboard() {
                       <input
                         id="meal-food-grams"
                         type="number"
+                        inputMode="numeric"
                         min="1"
                         step="1"
                         value={grams}
-                        onChange={(event) => setGrams(Math.max(0, Number(event.target.value)))}
+                        onChange={(event) => {
+                          const value = normalizeIntegerInput(event.target.value);
+                          event.target.value = value;
+                          setGrams(value === "" ? 0 : Math.max(1, Number(value)));
+                        }}
                         className="h-10 w-24 rounded-lg border border-divider bg-surface px-2.5 text-right text-base font-semibold tabular-nums text-text outline-none focus:border-[#777782]"
                       />
                     </label>
@@ -1365,22 +1391,25 @@ export default function Dashboard() {
                           <input
                             id={`meal-grams-${entry.id}`}
                             type="number"
+                            inputMode="numeric"
                             min="0"
                             step="1"
                             value={entry.grams}
-                            onChange={(event) =>
+                            onChange={(event) => {
+                              const value = normalizeIntegerInput(event.target.value);
+                              event.target.value = value;
                               updateDay((current) => ({
                                 ...current,
                                 meals: {
                                   ...current.meals,
                                   [activeMealData.id]: current.meals[activeMealData.id].map((item) =>
                                     item.id === entry.id
-                                      ? { ...item, grams: Math.max(0, Number(event.target.value)) }
+                                      ? { ...item, grams: value === "" ? 0 : Math.max(0, Number(value)) }
                                       : item,
                                   ),
                                 },
-                              }))
-                            }
+                              }));
+                            }}
                             className="h-9 w-14 rounded-lg border border-divider bg-raised px-1.5 text-center text-sm font-medium tabular-nums text-text outline-none focus:border-[#777782]"
                           />
                           <span className="text-xs text-muted">g</span>
@@ -1573,10 +1602,15 @@ export default function Dashboard() {
                       className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
                       name={fieldName}
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       step="any"
                       placeholder="0"
                       defaultValue={editingFood?.[fieldName as "protein" | "fat" | "carbs"] ?? 0}
+                      onInput={(event) => {
+                        const input = event.currentTarget;
+                        input.value = normalizeDecimalInput(input.value);
+                      }}
                     />
                   </label>
                 ))}
@@ -1593,10 +1627,14 @@ export default function Dashboard() {
                   className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
                   name="kcal"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   placeholder="0"
                   defaultValue={editingFood?.kcal ?? ""}
+                  onInput={(event) => {
+                    event.currentTarget.value = normalizeDecimalInput(event.currentTarget.value);
+                  }}
                 />
               </label>
 
@@ -1626,11 +1664,11 @@ export default function Dashboard() {
             <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={closeModal}><Icon name="close" /></button></div>
             <div className="grid gap-5">
               <div className="grid gap-3 grid-cols-2 max-[500px]:grid-cols-1">
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Default expenditure <span className="ml-1 text-xs font-normal text-muted">kcal / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.baseExpenditure} onChange={(event) => updateSetting("baseExpenditure", Math.max(0, Number(event.target.value)))} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Daily intake target <span className="ml-1 text-xs font-normal text-muted">kcal</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.intakeTarget} onChange={(event) => updateSetting("intakeTarget", Math.max(0, Number(event.target.value)))} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Protein target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.proteinTarget} onChange={(event) => updateSetting("proteinTarget", Math.max(0, Number(event.target.value)))} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Fat target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" step="1" value={fatTarget} onChange={(event) => updateSetting("fatTarget", Math.max(0, Number(event.target.value)))} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Water target <span className="ml-1 text-xs font-normal text-muted">ml / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.waterTarget} onChange={(event) => updateSetting("waterTarget", Math.max(0, Number(event.target.value)))} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Default expenditure <span className="ml-1 text-xs font-normal text-muted">kcal / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.baseExpenditure} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("baseExpenditure", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Daily intake target <span className="ml-1 text-xs font-normal text-muted">kcal</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.intakeTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("intakeTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Protein target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={dataForView.settings.proteinTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("proteinTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Fat target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={fatTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("fatTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Water target <span className="ml-1 text-xs font-normal text-muted">ml / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.waterTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("waterTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
               </div>
               <div className="border-t border-divider pt-4"><p className="mb-1 text-[15px] font-medium text-text">Local data</p><p className="m-0 text-[13px] leading-5 text-muted mb-2">Export or restore a JSON backup.</p><div className="flex flex-wrap gap-2"><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-[#34343b] px-4 text-[14px] font-medium text-text transition-colors hover:bg-[#414149] disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={exportBackup}>Export JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={copyBackup}>Copy JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={importClipboardBackup}>Import clipboard</button><label className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40 relative overflow-hidden">Import file<input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" accept="application/json,.json" onChange={importBackup} /></label></div>{settingsMessage && <p className="mt-3 mb-0 text-sm text-[#c5d5bd]" role="status">{settingsMessage}</p>}</div>
               <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Permanently clear meals, calories, water, weight, workouts, foods and settings.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-[rgba(200,125,125,0.22)] bg-[rgba(200,125,125,0.08)] px-4 text-sm font-medium text-[#d5a5a5] transition-colors hover:bg-[rgba(200,125,125,0.15)]" type="button" onClick={resetData}>Reset</button></div>
