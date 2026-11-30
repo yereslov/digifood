@@ -10,6 +10,7 @@ import {
   MealId,
   MEALS,
   normalizeTrackerData,
+  createEmptyData,
   localDateKey,
   offsetDateKey,
   STORAGE_KEY,
@@ -18,6 +19,12 @@ import {
 
 type Modal = "meal" | "new-food" | "settings" | null;
 type MainTab = "food" | "track" | "stats";
+type ModalHistoryState = {
+  foodTrackModal?: {
+    modal: Exclude<Modal, null>;
+    meal?: MealId;
+  };
+};
 
 const MEAL_WINDOWS: Record<MealId, string> = {
   breakfast: "06:00 AM – 10:00 AM",
@@ -71,7 +78,7 @@ function Icon({
   name,
   size = 18,
 }: {
-  name: "settings" | "left" | "right" | "plus" | "copy" | "trash" | "close" | "calendar" | "food" | "track" | "stats";
+  name: "settings" | "left" | "right" | "plus" | "copy" | "trash" | "edit" | "close" | "calendar" | "food" | "track" | "stats";
   size?: number;
 }) {
   const paths = {
@@ -81,6 +88,7 @@ function Icon({
     plus: <path d="M12 5v14M5 12h14" />,
     copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     trash: <><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6" /><path d="M10 11v5m4-5v5" /></>,
+    edit: <><path d="M13.5 6.5l4 4M4 20l4.5-1 9.8-9.8a2.8 2.8 0 0 0-4-4L4.5 15l-1 5Z" /></>,
     close: <path d="m18 6-12 12M6 6l12 12" />,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
     food: <><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 3v18M17 3c3 2 3 7 0 9" /></>,
@@ -110,6 +118,80 @@ export default function Dashboard() {
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
   const [newFoodKcalManuallyEdited, setNewFoodKcalManuallyEdited] = useState(false);
+  const [editingFoodId, setEditingFoodId] = useState<string | null>(null);
+
+  const pushModal = (nextModal: Exclude<Modal, null>, meal: MealId | null = null) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("modal", nextModal);
+    if (meal) url.searchParams.set("meal", meal);
+    else url.searchParams.delete("meal");
+
+    const state = window.history.state as ModalHistoryState | null;
+    window.history.pushState(
+      {
+        ...(state ?? {}),
+        foodTrackModal: { modal: nextModal, ...(meal ? { meal } : {}) },
+      },
+      "",
+      url,
+    );
+
+    setModal(nextModal);
+    if (meal) setActiveMeal(meal);
+  };
+
+  const closeModal = () => {
+    setEditingFoodId(null);
+    const state = window.history.state as ModalHistoryState | null;
+    if (state?.foodTrackModal) {
+      window.history.back();
+      return;
+    }
+
+    const url = new URL(window.location.href);
+    url.searchParams.delete("modal");
+    url.searchParams.delete("meal");
+    window.history.replaceState(window.history.state, "", url);
+    setModal(null);
+    setActiveMeal(null);
+  };
+
+  useEffect(() => {
+    const syncModalFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const modalParam = params.get("modal");
+      const mealParam = params.get("meal");
+      const meal = mealParam === "breakfast" || mealParam === "lunch" || mealParam === "dinner" || mealParam === "snacks"
+        ? mealParam
+        : null;
+
+      if (modalParam === "meal" || modalParam === "new-food" || modalParam === "settings") {
+        setModal(modalParam);
+        setActiveMeal(meal);
+      } else {
+        setModal(null);
+        setActiveMeal(null);
+      }
+    };
+
+    syncModalFromUrl();
+    window.addEventListener("popstate", syncModalFromUrl);
+    return () => window.removeEventListener("popstate", syncModalFromUrl);
+  }, []);
+
+  useEffect(() => {
+    if (!modal) return;
+
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = htmlOverflow;
+    };
+  }, [modal]);
 
   useEffect(() => {
     let loadedData: TrackerData | null = null;
@@ -191,6 +273,9 @@ export default function Dashboard() {
     return { ...meal, entries, totals };
   });
   const activeMealData = activeMeal ? meals.find((meal) => meal.id === activeMeal) ?? null : null;
+  const editingFood = editingFoodId
+    ? dataForView?.foods.find((food) => food.id === editingFoodId) ?? null
+    : null;
   const filteredFoods = (data?.foods ?? []).filter((food) =>
     formatFoodLabel(food).toLocaleLowerCase().includes(foodSearch.trim().toLocaleLowerCase()),
   );
@@ -231,7 +316,7 @@ export default function Dashboard() {
     setFoodSearch("");
     setSelectedFood("");
     setGrams(100);
-    setModal("meal");
+    pushModal("meal", mealId);
   };
 
   const addFood = (foodId: string, amount: number, mealId = activeMeal) => {
@@ -324,7 +409,23 @@ export default function Dashboard() {
 
   const openNewFood = () => {
     setNewFoodKcalManuallyEdited(false);
-    setModal("new-food");
+    setEditingFoodId(null);
+    pushModal("new-food", activeMeal);
+  };
+
+  const openEditFood = (food: Food) => {
+    setNewFoodKcalManuallyEdited(true);
+    setEditingFoodId(food.id);
+    pushModal("new-food", activeMeal);
+  };
+
+  const deleteFood = (food: Food) => {
+    if (!window.confirm(`Удалить «${formatFoodLabel(food)}» из библиотеки? Записи в дневнике останутся.`)) return;
+    updateData((current) => ({
+      ...current,
+      foods: current.foods.filter((item) => item.id !== food.id),
+    }));
+    if (selectedFood === food.id) setSelectedFood("");
   };
 
   const exportBackup = () => {
@@ -378,11 +479,11 @@ export default function Dashboard() {
   };
 
   const resetData = () => {
-    if (!window.confirm("Reset all Food Track data on this device? This cannot be undone.")) return;
-    setData(createSeedData(todayKey));
+    if (!window.confirm("Delete all Food Track data on this device: meals, calories, water, weight, workouts, foods and settings? This cannot be undone.")) return;
+    setData(createEmptyData());
     setSelectedDate(todayKey);
     setStorageError("");
-    setSettingsMessage("Fresh sample data restored.");
+    setSettingsMessage("All data cleared.");
   };
 
   const clampWeightInput = (raw: string): number | undefined => {
@@ -457,7 +558,7 @@ export default function Dashboard() {
           </a>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-2 text-[13px] text-muted"><span className="size-1.5 rounded-full bg-[#a7b49c]" /> On this device</span>
-            <button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text size-10" type="button" onClick={() => { setSettingsMessage(""); setModal("settings"); }} aria-label="Open settings">
+            <button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text size-10" type="button" onClick={() => { setSettingsMessage(""); pushModal("settings"); }} aria-label="Open settings">
               <Icon name="settings" />
             </button>
           </div>
@@ -530,7 +631,7 @@ export default function Dashboard() {
                   aria-pressed={isSelected}
                   onClick={() => setSelectedDate(key)}
                   className={`relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-[5px] rounded-xl border border-transparent transition-colors ${isSelected
-                    ? "bg-active/50 text-ink font-semibold text-white/80 hover:bg-active"
+                    ? "bg-active/50 text-ink font-semibold text-text"
                     : "bg-transparent text-muted hover:bg-raised hover:text-text"
                     }`}
                 >
@@ -1066,7 +1167,7 @@ export default function Dashboard() {
       </nav>
 
       {(modal === "meal" || (modal === "new-food" && activeMealData)) && activeMealData && (
-        <div className="fixed inset-0 z-40 overflow-y-auto bg-background px-4 pt-[max(16px,env(safe-area-inset-top))] pb-[max(104px,env(safe-area-inset-bottom))]">
+        <div className={`fixed inset-0 z-40 bg-background px-4 pt-[max(16px,env(safe-area-inset-top))] pb-[max(104px,env(safe-area-inset-bottom))] ${modal === "new-food" ? "overflow-hidden" : "overflow-y-auto"}`}>
           <section
             className="mx-auto flex w-full max-w-[680px] flex-col gap-4"
             role="dialog"
@@ -1089,10 +1190,7 @@ export default function Dashboard() {
               <button
                 type="button"
                 aria-label="Close meal"
-                onClick={() => {
-                  setModal(null);
-                  setActiveMeal(null);
-                }}
+                onClick={closeModal}
                 className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-surface text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text"
               >
                 <Icon name="close" />
@@ -1146,23 +1244,43 @@ export default function Dashboard() {
                   filteredFoods.map((food) => {
                     const isPicked = selectedFood === food.id;
                     return (
-                      <button
+                      <div
                         key={food.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedFood(food.id);
-                          setGrams(100);
-                        }}
-                        className={`flex w-full min-w-0 flex-col gap-0.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${isPicked
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border p-1.5 transition-colors ${isPicked
                           ? "border-active/60 bg-[#2d2d35] text-text ring-1 ring-[#A1FF4A]/40"
                           : "border-transparent bg-raised text-text hover:bg-[#2f2f36]"
                           }`}
                       >
-                        <span className="text-[15px] font-medium text-text">{formatFoodLabel(food)}</span>
-                        <span className="text-xs tabular-nums text-muted">
-                          {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs} / 100 g
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFood(food.id);
+                            setGrams(100);
+                          }}
+                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2 py-1 text-left"
+                        >
+                          <span className="truncate text-[15px] font-medium text-text">{formatFoodLabel(food)}</span>
+                          <span className="text-xs tabular-nums text-muted">
+                            {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs} / 100 g
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Edit ${formatFoodLabel(food)}`}
+                          onClick={() => openEditFood(food)}
+                          className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#b5b5bf] transition-colors hover:text-text"
+                        >
+                          <Icon name="edit" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${formatFoodLabel(food)} from library`}
+                          onClick={() => deleteFood(food)}
+                          className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#c79898] transition-colors hover:bg-[rgba(190,100,100,0.12)]"
+                        >
+                          <Icon name="trash" size={16} />
+                        </button>
+                      </div>
                     );
                   })
                 )}
@@ -1297,7 +1415,7 @@ export default function Dashboard() {
             type="button"
             aria-label="Create new food"
             onClick={openNewFood}
-            className="fixed right-[max(20px,calc((100vw-680px)/2))] bottom-[max(20px,calc(env(safe-area-inset-bottom)+84px))] z-50 inline-grid size-14 place-items-center rounded-full bg-active text-ink shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
+            className="fixed right-6 bottom-6 z-50 grid size-14 place-items-center rounded-full bg-active text-ink shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
           >
             <Icon name="plus" size={24} />
           </button>
@@ -1308,7 +1426,7 @@ export default function Dashboard() {
         <div
           className="fixed inset-0 z-[60] flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setModal(activeMeal ? "meal" : null);
+            if (event.target === event.currentTarget) closeModal();
           }}
         >
           <section
@@ -1326,14 +1444,14 @@ export default function Dashboard() {
                   className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text"
                   id="new-food-title"
                 >
-                  Create new food
+                  {editingFood ? "Edit food" : "Create new food"}
                 </h2>
               </div>
               <button
                 className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text"
                 type="button"
                 aria-label="Close dialog"
-                onClick={() => setModal(activeMeal ? "meal" : null)}
+                onClick={closeModal}
               >
                 <Icon name="close" />
               </button>
@@ -1358,20 +1476,35 @@ export default function Dashboard() {
                 const kcal = numOrZero("kcal");
 
                 if (!name) return;
-                const food: Food = {
-                  id: makeId(),
-                  name,
-                  ...(brand ? { brand } : {}),
-                  kcal,
-                  protein,
-                  fat,
-                  carbs,
-                };
-                updateData((current) => ({ ...current, foods: [...current.foods, food] }));
-                setFoodSearch(formatFoodLabel(food));
-                setSelectedFood(food.id);
+                const food: Food = editingFood
+                  ? {
+                    ...editingFood,
+                    name,
+                    brand: brand || undefined,
+                    kcal,
+                    protein,
+                    fat,
+                    carbs,
+                  }
+                  : {
+                    id: makeId(),
+                    name,
+                    ...(brand ? { brand } : {}),
+                    kcal,
+                    protein,
+                    fat,
+                    carbs,
+                  };
+                updateData((current) => ({
+                  ...current,
+                  foods: editingFood
+                    ? current.foods.map((item) => item.id === editingFood.id ? food : item)
+                    : [...current.foods, food],
+                }));
+                setFoodSearch(editingFood ? "" : formatFoodLabel(food));
+                setSelectedFood(editingFood ? editingFood.id : food.id);
                 setGrams(100);
-                setModal(activeMeal ? "meal" : null);
+                closeModal();
               }}
               onChange={(event: ChangeEvent<HTMLFormElement>) => {
                 const target = event.target;
@@ -1407,6 +1540,7 @@ export default function Dashboard() {
                   name="name"
                   required
                   placeholder="e.g. Greek yogurt"
+                  defaultValue={editingFood?.name ?? ""}
                 />
               </label>
 
@@ -1416,6 +1550,7 @@ export default function Dashboard() {
                   className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782]"
                   name="brand"
                   placeholder="e.g. Valio or Epica"
+                  defaultValue={editingFood?.brand ?? ""}
                 />
               </label>
 
@@ -1441,6 +1576,7 @@ export default function Dashboard() {
                       min="0"
                       step="any"
                       placeholder="0"
+                      defaultValue={editingFood?.[fieldName as "protein" | "fat" | "carbs"] ?? 0}
                     />
                   </label>
                 ))}
@@ -1460,6 +1596,7 @@ export default function Dashboard() {
                   min="0"
                   step="any"
                   placeholder="0"
+                  defaultValue={editingFood?.kcal ?? ""}
                 />
               </label>
 
@@ -1467,7 +1604,7 @@ export default function Dashboard() {
                 <button
                   className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text"
                   type="button"
-                  onClick={() => setModal(activeMeal ? "meal" : null)}
+                  onClick={closeModal}
                 >
                   Cancel
                 </button>
@@ -1475,7 +1612,7 @@ export default function Dashboard() {
                   className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-[#A1FF4A]/50 bg-active px-4 text-[14px] font-semibold text-ink transition-colors hover:brightness-105"
                   type="submit"
                 >
-                  Save food
+                  {editingFood ? "Save changes" : "Save food"}
                 </button>
               </div>
             </form>
@@ -1484,9 +1621,9 @@ export default function Dashboard() {
       )}
 
       {modal === "settings" && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
           <section className="my-auto w-full max-w-[560px] rounded-[20px] border border-divider bg-surface p-6 shadow-[0_24px_80px_rgba(0,0,0,0.45)] max-[600px]:rounded-[16px_16px_12px_12px] max-[600px]:p-[18px]" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-            <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={() => setModal(null)}><Icon name="close" /></button></div>
+            <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={closeModal}><Icon name="close" /></button></div>
             <div className="grid gap-5">
               <div className="grid gap-3 grid-cols-2 max-[500px]:grid-cols-1">
                 <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Default expenditure <span className="ml-1 text-xs font-normal text-muted">kcal / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.baseExpenditure} onChange={(event) => updateSetting("baseExpenditure", Math.max(0, Number(event.target.value)))} /></label>
@@ -1496,7 +1633,7 @@ export default function Dashboard() {
                 <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Water target <span className="ml-1 text-xs font-normal text-muted">ml / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" min="0" value={dataForView.settings.waterTarget} onChange={(event) => updateSetting("waterTarget", Math.max(0, Number(event.target.value)))} /></label>
               </div>
               <div className="border-t border-divider pt-4"><p className="mb-1 text-[15px] font-medium text-text">Local data</p><p className="m-0 text-[13px] leading-5 text-muted mb-2">Export or restore a JSON backup.</p><div className="flex flex-wrap gap-2"><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-[#34343b] px-4 text-[14px] font-medium text-text transition-colors hover:bg-[#414149] disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={exportBackup}>Export JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={copyBackup}>Copy JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={importClipboardBackup}>Import clipboard</button><label className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40 relative overflow-hidden">Import file<input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" accept="application/json,.json" onChange={importBackup} /></label></div>{settingsMessage && <p className="mt-3 mb-0 text-sm text-[#c5d5bd]" role="status">{settingsMessage}</p>}</div>
-              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Restore the sample journal and defaults.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-[rgba(200,125,125,0.22)] bg-[rgba(200,125,125,0.08)] px-4 text-sm font-medium text-[#d5a5a5] transition-colors hover:bg-[rgba(200,125,125,0.15)]" type="button" onClick={resetData}>Reset</button></div>
+              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Permanently clear meals, calories, water, weight, workouts, foods and settings.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-[rgba(200,125,125,0.22)] bg-[rgba(200,125,125,0.08)] px-4 text-sm font-medium text-[#d5a5a5] transition-colors hover:bg-[rgba(200,125,125,0.15)]" type="button" onClick={resetData}>Reset</button></div>
             </div>
           </section>
         </div>

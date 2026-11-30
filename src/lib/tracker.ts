@@ -143,6 +143,21 @@ export function createSeedData(today: string): TrackerData {
   return { version: 1, foods, logs, settings };
 }
 
+export function createEmptyData(): TrackerData {
+  return {
+    version: 1,
+    foods: [],
+    logs: {},
+    settings: {
+      intakeTarget: 0,
+      baseExpenditure: 0,
+      proteinTarget: 0,
+      fatTarget: 0,
+      waterTarget: 0,
+    },
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
