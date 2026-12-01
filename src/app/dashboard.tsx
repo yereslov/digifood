@@ -19,6 +19,14 @@ import {
 
 type Modal = "meal" | "new-food" | "settings" | null;
 type MainTab = "food" | "track" | "stats";
+type FoodDraftField = "protein" | "fat" | "carbs" | "kcal";
+type FoodDraft = Record<FoodDraftField, string>;
+const FOOD_DRAFT_LIMITS: Record<FoodDraftField, number> = {
+  protein: 100,
+  fat: 100,
+  carbs: 100,
+  kcal: 900,
+};
 type ModalHistoryState = {
   foodTrackModal?: {
     modal: Exclude<Modal, null>;
@@ -47,6 +55,41 @@ const normalizeDecimalInput = (raw: string): string => {
   const formattedWhole = whole === "" ? "" : String(Number(whole));
   if (decimalParts.length === 0) return formattedWhole;
   return `${formattedWhole || "0"}.${decimal}`;
+};
+const normalizeFoodDraftInput = (
+  raw: string,
+  field: FoodDraftField,
+  limit = FOOD_DRAFT_LIMITS[field],
+): string => {
+  const normalized = raw.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const separatorIndex = normalized.indexOf(".");
+  const wholePart = (separatorIndex === -1
+    ? normalized
+    : normalized.slice(0, separatorIndex)
+  ).replace(/^0+(?=\d)/, "");
+  const whole = wholePart || (separatorIndex === -1 ? "" : "0");
+  const decimal = separatorIndex === -1
+    ? ""
+    : normalized.slice(separatorIndex + 1).replace(/\./g, "").slice(0, 1);
+  const formatted = separatorIndex === -1 ? whole : `${whole || "0"}.${decimal}`;
+  if (!formatted) return "";
+  return Number(formatted) > limit
+    ? String(limit)
+    : formatted;
+};
+const parseFoodDraftValue = (raw: string, field: FoodDraftField): number => {
+  const value = Number(normalizeFoodDraftInput(raw, field));
+  return Number.isFinite(value) && value >= 0 ? value : 0;
+};
+const foodMacroMaxAllowed = (draft: FoodDraft, field: Exclude<FoodDraftField, "kcal">): number => {
+  const otherMacrosSum = (["protein", "fat", "carbs"] as const)
+    .filter((macro) => macro !== field)
+    .reduce((sum, macro) => sum + parseFoodDraftValue(draft[macro], macro), 0);
+  return Math.max(0, Number((100 - otherMacrosSum).toFixed(1)));
+};
+const normalizeFoodDraftValue = (raw: string, field: FoodDraftField): string => {
+  const normalized = normalizeFoodDraftInput(raw, field);
+  return normalized.endsWith(".") ? normalized.slice(0, -1) : normalized;
 };
 const round = (value: number) => Math.round(value);
 
@@ -131,6 +174,12 @@ export default function Dashboard() {
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
   const [newFoodKcalManuallyEdited, setNewFoodKcalManuallyEdited] = useState(false);
+  const [foodDraft, setFoodDraft] = useState<FoodDraft>({
+    protein: "0",
+    fat: "0",
+    carbs: "0",
+    kcal: "",
+  });
   const [editingFoodId, setEditingFoodId] = useState<string | null>(null);
 
   const pushModal = (nextModal: Exclude<Modal, null>, meal: MealId | null = null) => {
@@ -422,14 +471,51 @@ export default function Dashboard() {
 
   const openNewFood = () => {
     setNewFoodKcalManuallyEdited(false);
+    setFoodDraft({ protein: "0", fat: "0", carbs: "0", kcal: "" });
     setEditingFoodId(null);
     pushModal("new-food", activeMeal);
   };
 
   const openEditFood = (food: Food) => {
     setNewFoodKcalManuallyEdited(true);
+    const protein = normalizeFoodDraftValue(String(food.protein), "protein");
+    const partialDraft: FoodDraft = { protein, fat: "", carbs: "", kcal: "" };
+    const fat = normalizeFoodDraftInput(
+      String(food.fat),
+      "fat",
+      foodMacroMaxAllowed(partialDraft, "fat"),
+    );
+    partialDraft.fat = fat;
+    const carbs = normalizeFoodDraftInput(
+      String(food.carbs),
+      "carbs",
+      foodMacroMaxAllowed(partialDraft, "carbs"),
+    );
+    setFoodDraft({
+      protein,
+      fat: normalizeFoodDraftValue(fat, "fat"),
+      carbs: normalizeFoodDraftValue(carbs, "carbs"),
+      kcal: normalizeFoodDraftValue(String(food.kcal), "kcal"),
+    });
     setEditingFoodId(food.id);
     pushModal("new-food", activeMeal);
+  };
+
+  const updateFoodMacro = (field: Exclude<FoodDraftField, "kcal">, rawValue: string) => {
+    setFoodDraft((current) => {
+      const maxAllowed = foodMacroMaxAllowed(current, field);
+      const value = normalizeFoodDraftInput(rawValue, field, maxAllowed);
+      const next = { ...current, [field]: value };
+      if (!newFoodKcalManuallyEdited) {
+        next.kcal = String(Math.round(
+          parseFoodDraftValue(next.protein, "protein") * 4 +
+          parseFoodDraftValue(next.fat, "fat") * 9 +
+          parseFoodDraftValue(next.carbs, "carbs") * 4,
+        ));
+        next.kcal = normalizeFoodDraftInput(next.kcal, "kcal");
+      }
+      return next;
+    });
   };
 
   const deleteFood = (food: Food) => {
@@ -1240,6 +1326,38 @@ export default function Dashboard() {
                   C <strong className="font-semibold tabular-nums text-text">{round(activeMealData.totals.carbs)} g</strong>
                 </span>
               </div>
+              <div className="grid gap-2" aria-label="Meal macros compared with daily targets">
+                {[
+                  { name: "Protein", value: activeMealData.totals.protein, goal: proteinTarget, color: "#38BDF8" },
+                  { name: "Fat", value: activeMealData.totals.fat, goal: fatTarget, color: "#FBBF24" },
+                  { name: "Carbs", value: activeMealData.totals.carbs, goal: carbsTarget, color: "#34D399" },
+                ].map((macro) => {
+                  const percent = Math.min(100, (macro.value / Math.max(macro.goal, 1)) * 100);
+                  return (
+                    <div className="flex min-w-0 flex-col gap-1" key={macro.name}>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-muted">{macro.name}</span>
+                        <strong className="font-semibold tabular-nums text-text">
+                          {round(macro.value)} <span className="font-normal text-muted">/ {numberFormat.format(macro.goal)} g</span>
+                        </strong>
+                      </div>
+                      <div
+                        className="relative h-1.5 w-full overflow-hidden rounded-full bg-track"
+                        role="progressbar"
+                        aria-label={`${macro.name} ${round(macro.value)} of ${macro.goal} grams`}
+                        aria-valuemin={0}
+                        aria-valuemax={macro.goal}
+                        aria-valuenow={Math.min(macro.value, macro.goal)}
+                      >
+                        <span
+                          className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200"
+                          style={{ width: `${percent}%`, backgroundColor: macro.color }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <section className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface p-3.5" aria-label="Add food to meal">
@@ -1282,7 +1400,7 @@ export default function Dashboard() {
                         >
                           <span className="truncate text-[15px] font-medium text-text">{formatFoodLabel(food)}</span>
                           <span className="text-xs tabular-nums text-muted">
-                            {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs} / 100 g
+                            {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs}
                           </span>
                         </button>
                         <button
@@ -1493,8 +1611,8 @@ export default function Dashboard() {
                 const form = new FormData(event.currentTarget);
                 const name = String(form.get("name") ?? "").trim();
                 const brand = String(form.get("brand") ?? "").trim();
-                const numOrZero = (key: string) => {
-                  const raw = String(form.get(key) ?? "").trim().replace(",", ".");
+                const numOrZero = (key: FoodDraftField) => {
+                  const raw = normalizeFoodDraftValue(String(form.get(key) ?? ""), key);
                   if (!raw) return 0;
                   const val = Number(raw);
                   return Number.isFinite(val) && val >= 0 ? val : 0;
@@ -1535,32 +1653,6 @@ export default function Dashboard() {
                 setGrams(100);
                 closeModal();
               }}
-              onChange={(event: ChangeEvent<HTMLFormElement>) => {
-                const target = event.target;
-                if (!(target instanceof HTMLInputElement)) return;
-                const formEl = event.currentTarget;
-                const kcalInput = formEl.elements.namedItem("kcal") as HTMLInputElement | null;
-                if (!kcalInput) return;
-                if (target.name === "kcal") {
-                  kcalInput.dataset.manual = "1";
-                  setNewFoodKcalManuallyEdited(true);
-                  return;
-                }
-                if (
-                  (target.name === "protein" || target.name === "fat" || target.name === "carbs") &&
-                  kcalInput.dataset.manual !== "1"
-                ) {
-                  const getMacro = (key: string) => {
-                    const el = formEl.elements.namedItem(key) as HTMLInputElement | null;
-                    const v = Number((el?.value ?? "").replace(",", "."));
-                    return Number.isFinite(v) && v >= 0 ? v : 0;
-                  };
-                  const autoKcal = Math.round(
-                    getMacro("protein") * 4 + getMacro("fat") * 9 + getMacro("carbs") * 4,
-                  );
-                  kcalInput.value = String(autoKcal);
-                }
-              }}
             >
               <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">
                 Food name
@@ -1588,11 +1680,11 @@ export default function Dashboard() {
               </p>
 
               <div className="grid grid-cols-3 gap-3 max-[500px]:grid-cols-1">
-                {[
-                  ["protein", "Protein (g)"],
-                  ["fat", "Fat (g)"],
-                  ["carbs", "Carbs (g)"],
-                ].map(([fieldName, label]) => (
+                {([
+                  { fieldName: "protein", label: "Protein (g)" },
+                  { fieldName: "fat", label: "Fat (g)" },
+                  { fieldName: "carbs", label: "Carbs (g)" },
+                ] as const).map(({ fieldName, label }) => (
                   <label
                     className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]"
                     key={fieldName}
@@ -1601,15 +1693,26 @@ export default function Dashboard() {
                     <input
                       className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
                       name={fieldName}
-                      type="number"
+                      type="text"
                       inputMode="decimal"
-                      min="0"
-                      step="any"
                       placeholder="0"
-                      defaultValue={editingFood?.[fieldName as "protein" | "fat" | "carbs"] ?? 0}
-                      onInput={(event) => {
-                        const input = event.currentTarget;
-                        input.value = normalizeDecimalInput(input.value);
+                      value={foodDraft[fieldName]}
+                      onChange={(event) => {
+                        updateFoodMacro(fieldName, event.currentTarget.value);
+                      }}
+                      onBlur={(event) => {
+                        const rawValue = event.currentTarget.value;
+                        setFoodDraft((current) => ({
+                          ...current,
+                          [fieldName]: normalizeFoodDraftValue(
+                            normalizeFoodDraftInput(
+                              rawValue,
+                              fieldName,
+                              foodMacroMaxAllowed(current, fieldName),
+                            ),
+                            fieldName,
+                          ),
+                        }));
                       }}
                     />
                   </label>
@@ -1626,14 +1729,18 @@ export default function Dashboard() {
                 <input
                   className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
                   name="kcal"
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  min="0"
-                  step="any"
                   placeholder="0"
-                  defaultValue={editingFood?.kcal ?? ""}
-                  onInput={(event) => {
-                    event.currentTarget.value = normalizeDecimalInput(event.currentTarget.value);
+                  value={foodDraft.kcal}
+                  onChange={(event) => {
+                    const value = normalizeFoodDraftInput(event.currentTarget.value, "kcal");
+                    setNewFoodKcalManuallyEdited(true);
+                    setFoodDraft((current) => ({ ...current, kcal: value }));
+                  }}
+                  onBlur={(event) => {
+                    const value = normalizeFoodDraftValue(event.currentTarget.value, "kcal");
+                    setFoodDraft((current) => ({ ...current, kcal: value }));
                   }}
                 />
               </label>
