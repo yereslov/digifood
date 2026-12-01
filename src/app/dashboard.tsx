@@ -183,11 +183,11 @@ function mealNutrition(data: TrackerData, foodById: Map<string, Food>, key: stri
   );
 }
 
-function MealEntryChip({ name, addedAt }: { name: string; addedAt?: string; }) {
+function MealEntryChip({ name, grams }: { name: string; grams: number; }) {
   return (
     <span className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-raised p-2">
       <span className="min-w-0 truncate">{name}</span>
-      {addedAt && <span className="shrink-0 tabular-nums">{addedAt}</span>}
+      <span className="shrink-0 tabular-nums text-muted">{round(grams)}g</span>
     </span>
   );
 }
@@ -1400,12 +1400,12 @@ export default function Dashboard() {
                 >
                   <div className="block w-full min-w-0 p-4 px-5 text-left">
                     <div className="flex min-w-0 items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-col gap-1"><h3 className="m-0 text-[18px] font-semibold text-text max-[600px]:text-[17px]">{meal.name}</h3><span className="text-[13px] text-muted max-[600px]:text-xs">{MEAL_WINDOWS[meal.id]}</span></div>
+                      <div className="flex min-w-0 flex-col gap-1"><h3 className="m-0 text-[18px] font-semibold text-text max-[600px]:text-[17px]">{meal.name}</h3><span className="text-[13px] text-muted max-[600px]:text-xs">{meal.entries[meal.entries.length - 1]?.addedAt || MEAL_WINDOWS[meal.id]}</span></div>
                       <div className="flex shrink-0 flex-col items-end gap-[3px]"><strong className="text-[15px] font-semibold tabular-nums text-text max-[600px]:text-sm max-[380px]:text-[13px]">{numberFormat.format(round(meal.totals.kcal))} kcal</strong><span className="text-[13px] text-muted max-[600px]:text-xs max-[380px]:text-[11px]">{round(meal.totals.protein)} g protein</span></div>
                     </div>
                     <div className="mt-3 min-w-0 text-[13px] text-muted flex flex-col gap-2">
                       {meal.entries.length ? (
-                        meal.entries.map((entry) => <MealEntryChip key={entry.id} name={entry.foodId ? formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name }) : entry.name} addedAt={entry.addedAt} />)
+                        meal.entries.map((entry) => <MealEntryChip key={entry.id} name={entry.foodId ? formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name }) : entry.name} grams={entry.grams} />)
                       ) : (
                         <span className="meal-card-preview-empty">No foods yet</span>
                       )}
