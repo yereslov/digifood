@@ -32,6 +32,11 @@ export type FoodEntry = {
   addedAt?: string;
 };
 
+export type DefaultMealItem = {
+  foodId: string;
+  grams: number;
+};
+
 export type DayLog = {
   meals: Record<MealId, FoodEntry[]>;
   expenditureKcal?: number;
@@ -55,6 +60,7 @@ export type TrackerData = {
   foods: Food[];
   logs: Record<string, DayLog>;
   settings: Settings;
+  defaultMealItems?: Partial<Record<MealId, DefaultMealItem[]>>;
 };
 
 type TrackerDataInput = Omit<TrackerData, "settings"> & {
@@ -166,6 +172,21 @@ function isNonNegativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+function isDefaultMealItems(value: unknown): value is NonNullable<TrackerData["defaultMealItems"]> {
+  if (!isRecord(value)) return false;
+  return Object.entries(value).every(
+    ([mealId, items]) =>
+      MEALS.some(({ id }) => id === mealId) &&
+      Array.isArray(items) &&
+      items.every(
+        (item) =>
+          isRecord(item) &&
+          typeof item.foodId === "string" &&
+          isNonNegativeNumber(item.grams),
+      ),
+  );
+}
+
 export function isTrackerData(value: unknown): value is TrackerDataInput {
   if (
     !isRecord(value) ||
@@ -189,6 +210,8 @@ export function isTrackerData(value: unknown): value is TrackerDataInput {
   ) &&
     (settings.fatTarget === undefined || isNonNegativeNumber(settings.fatTarget)) &&
     (settings.stepRate === undefined || isNonNegativeNumber(settings.stepRate));
+  const defaultMealItemsValid =
+    value.defaultMealItems === undefined || isDefaultMealItems(value.defaultMealItems);
   const logsValid = Object.values(logs).every((log) => {
     if (!isRecord(log) || !isRecord(log.meals)) return false;
     const meals = log.meals;
@@ -201,7 +224,7 @@ export function isTrackerData(value: unknown): value is TrackerDataInput {
     const mealsValid = MEALS.every(({ id }) => Array.isArray(meals[id]) && (meals[id] as unknown[]).every((entry) => isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.foodId === "string" && isNonNegativeNumber(entry.grams) && (entry.addedAt === undefined || typeof entry.addedAt === "string")));
     return mealsValid && workouts.every((workout) => isRecord(workout) && typeof workout.id === "string" && typeof workout.name === "string" && isNonNegativeNumber(workout.calories));
   });
-  return foodsValid && settingsValid && logsValid;
+  return foodsValid && settingsValid && defaultMealItemsValid && logsValid;
 }
 
 export function normalizeTrackerData(value: unknown): TrackerData | null {
@@ -228,6 +251,7 @@ export function normalizeTrackerData(value: unknown): TrackerData | null {
     version: value.version,
     foods: value.foods,
     logs,
+    ...(value.defaultMealItems === undefined ? {} : { defaultMealItems: value.defaultMealItems }),
     settings: {
       ...value.settings,
       fatTarget: value.settings.fatTarget ?? Math.round((value.settings.intakeTarget * 0.3) / 9),

@@ -3,6 +3,7 @@
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   createSeedData,
+  DefaultMealItem,
   emptyDay,
   Food,
   formatDate,
@@ -130,6 +131,140 @@ function MealEntryChip({ name, addedAt }: { name: string; addedAt?: string; }) {
   );
 }
 
+type WeightTrendEntry = { date: string; weight: number };
+
+function WeightTrendCard({ entries }: { entries: WeightTrendEntry[] }) {
+  const first = entries[0];
+  const latest = entries[entries.length - 1];
+  const delta = first && latest ? latest.weight - first.weight : 0;
+  const chartWidth = 360;
+  const chartHeight = 138;
+  const plotLeft = 48;
+  const plotRight = 352;
+  const plotTop = 10;
+  const plotBottom = 102;
+  const minWeight = entries.length ? Math.min(...entries.map((entry) => entry.weight)) : 0;
+  const maxWeight = entries.length ? Math.max(...entries.map((entry) => entry.weight)) : 0;
+  const scaleMin = minWeight - 0.5;
+  const scaleMax = maxWeight + 0.5;
+  const points = entries.map((entry, index) => {
+    const x = entries.length === 1
+      ? (plotLeft + plotRight) / 2
+      : plotLeft + (index / (entries.length - 1)) * (plotRight - plotLeft);
+    const y = plotTop + ((scaleMax - entry.weight) / (scaleMax - scaleMin)) * (plotBottom - plotTop);
+    return { ...entry, x, y };
+  });
+  const linePath = points
+    .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+    .join(" ");
+  const firstPoint = points[0];
+  const lastPoint = points[points.length - 1];
+  const areaPath = firstPoint && lastPoint
+    ? `${linePath} L ${lastPoint.x} ${plotBottom} L ${firstPoint.x} ${plotBottom} Z`
+    : "";
+  const gridLines = [scaleMax, (scaleMin + scaleMax) / 2, scaleMin].map((weight, index) => ({
+    weight,
+    y: plotTop + (index / 2) * (plotBottom - plotTop),
+  }));
+  const formatDelta = (value: number) =>
+    `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(2)} kg`;
+
+  return (
+    <section
+      className="mt-3 rounded-[17px] border border-divider bg-surface px-4 py-4 max-[600px]:px-3"
+      aria-labelledby="weight-trend-title"
+    >
+      <header className="mb-3 flex items-center justify-between gap-3">
+        <h3 className="m-0 text-base font-semibold text-text" id="weight-trend-title">Weight</h3>
+        {latest && (
+          <div className="flex items-baseline gap-2 text-right tabular-nums">
+            <strong className="text-base font-semibold text-text">{latest.weight.toFixed(2)} kg</strong>
+            <span className="text-xs text-muted">{formatDelta(delta)}</span>
+          </div>
+        )}
+      </header>
+
+      {entries.length === 0 ? (
+        <div className="flex h-[124px] items-center justify-center text-sm text-muted">
+          No weight entries yet
+        </div>
+      ) : entries.length === 1 ? (
+        <div className="flex h-[124px] flex-col items-center justify-center gap-2">
+          <span className="size-3 rounded-full bg-[#A1FF4A] ring-4 ring-[#A1FF4A]/10" />
+          <span className="text-xs tabular-nums text-muted">
+            {formatDate(entries[0].date, { weekday: "short", month: "short", day: "numeric" })}
+          </span>
+          <strong className="text-sm font-semibold tabular-nums text-text">
+            {entries[0].weight.toFixed(2)} kg
+          </strong>
+        </div>
+      ) : (
+        <svg
+          className="block h-[132px] w-full"
+          viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`Weight trend from ${formatDate(first.date, { month: "short", day: "numeric" })} to ${formatDate(latest.date, { month: "short", day: "numeric" })}, from ${first.weight.toFixed(2)} to ${latest.weight.toFixed(2)} kilograms`}
+        >
+          <defs>
+            <linearGradient id="weight-trend-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#A1FF4A" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#A1FF4A" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {gridLines.map((gridLine, index) => (
+            <g key={index}>
+              <line
+                x1={plotLeft}
+                x2={plotRight}
+                y1={gridLine.y}
+                y2={gridLine.y}
+                stroke="var(--color-divider)"
+                strokeDasharray="3 4"
+              />
+              {index !== 1 && (
+                <text
+                  x="0"
+                  y={gridLine.y + 3}
+                  className="fill-muted text-[9px] tabular-nums"
+                >
+                  {gridLine.weight.toFixed(1)} kg
+                </text>
+              )}
+            </g>
+          ))}
+          <path d={areaPath} fill="url(#weight-trend-fill)" />
+          <path
+            d={linePath}
+            fill="none"
+            stroke="#A1FF4A"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {points.map((point, index) => (
+            <circle
+              key={point.date}
+              cx={point.x}
+              cy={point.y}
+              r={index === points.length - 1 ? 4 : 2.75}
+              fill={index === points.length - 1 ? "#A1FF4A" : "#121214"}
+              stroke="#A1FF4A"
+              strokeWidth="2"
+            />
+          ))}
+          <text x={plotLeft} y="130" className="fill-muted text-[9px] tabular-nums">
+            {formatDate(first.date, { month: "short", day: "numeric" })}
+          </text>
+          <text x={plotRight} y="130" textAnchor="end" className="fill-muted text-[9px] tabular-nums">
+            {formatDate(latest.date, { month: "short", day: "numeric" })}
+          </text>
+        </svg>
+      )}
+    </section>
+  );
+}
+
 function Icon({
   name,
   size = 18,
@@ -168,8 +303,9 @@ export default function Dashboard() {
   const [modal, setModal] = useState<Modal>(null);
   const [activeMeal, setActiveMeal] = useState<MealId | null>(null);
   const [foodSearch, setFoodSearch] = useState("");
+  const [showAllFoods, setShowAllFoods] = useState(false);
   const [selectedFood, setSelectedFood] = useState("");
-  const [grams, setGrams] = useState(100);
+  const [grams, setGrams] = useState("0");
   const [waterDraft, setWaterDraft] = useState({ date: "", value: "" });
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -318,6 +454,9 @@ export default function Dashboard() {
     ? dataForView.logs[selectedDate] ?? emptyDay(dataForView.settings.baseExpenditure)
     : emptyDay();
   const foodById = new Map((dataForView?.foods ?? []).map((food) => [food.id, food]));
+  const parsedGrams = /^\d+$/.test(grams) ? Number(grams) : 0;
+  const gramsAmount = Number.isFinite(parsedGrams) ? parsedGrams : 0;
+  const selectedFoodNutrition = calculateFood(foodById.get(selectedFood), gramsAmount);
   const meals = MEALS.map((meal) => {
     const entries = day.meals[meal.id];
     const totals = entries.reduce(
@@ -341,6 +480,61 @@ export default function Dashboard() {
   const filteredFoods = (data?.foods ?? []).filter((food) =>
     formatFoodLabel(food).toLocaleLowerCase().includes(foodSearch.trim().toLocaleLowerCase()),
   );
+  const frequentFoodCounts = new Map<string, { count: number; grams: Map<number, number> }>();
+  if (activeMeal) {
+    Object.values(dataForView?.logs ?? {}).forEach((log) => {
+      log.meals[activeMeal].forEach((entry) => {
+        if (!foodById.has(entry.foodId) || entry.grams <= 0) return;
+        const stats = frequentFoodCounts.get(entry.foodId) ?? { count: 0, grams: new Map<number, number>() };
+        stats.count += 1;
+        stats.grams.set(entry.grams, (stats.grams.get(entry.grams) ?? 0) + 1);
+        frequentFoodCounts.set(entry.foodId, stats);
+      });
+    });
+  }
+  const frequentFoods = Array.from(frequentFoodCounts, ([foodId, stats]) => {
+    const food = foodById.get(foodId);
+    const grams = Array.from(stats.grams)
+      .sort(([gramsA, countA], [gramsB, countB]) => countB - countA || gramsA - gramsB)[0]?.[0];
+    return food && grams !== undefined ? [{ food, grams, count: stats.count }] : [];
+  })
+    .flat()
+    .sort((a, b) => b.count - a.count || formatFoodLabel(a.food).localeCompare(formatFoodLabel(b.food)))
+    .slice(0, 5);
+  const activeMealDefaultItems = activeMealData
+    ? dataForView?.defaultMealItems?.[activeMealData.id] ?? []
+    : [];
+  const validDefaultItems = activeMealDefaultItems.flatMap((item) => {
+    const food = foodById.get(item.foodId);
+    return food && Number.isFinite(item.grams) && item.grams > 0 ? [{ ...item, food }] : [];
+  });
+  const hasUsableMealDefault =
+    activeMealDefaultItems.length > 0 && validDefaultItems.length === activeMealDefaultItems.length;
+  const currentMealMatchesDefault = Boolean(
+    activeMealData &&
+    hasUsableMealDefault &&
+    activeMealData.entries.length > 0 &&
+    activeMealDefaultItems.length === activeMealData.entries.length &&
+    activeMealData.entries.every(
+      (entry, index) =>
+        activeMealDefaultItems[index]?.foodId === entry.foodId &&
+        activeMealDefaultItems[index]?.grams === entry.grams,
+    ),
+  );
+  const canSaveCurrentMealDefault = Boolean(
+    activeMealData &&
+    activeMealData.entries.length > 0 &&
+    activeMealData.entries.every(
+      (entry) => foodById.has(entry.foodId) && Number.isFinite(entry.grams) && entry.grams > 0,
+    ),
+  );
+  const defaultMealKcal = validDefaultItems.reduce(
+    (sum, item) => sum + calculateFood(item.food, item.grams).kcal,
+    0,
+  );
+  const defaultMealPreview = validDefaultItems
+    .map((item) => `${formatFoodLabel(item.food)} ${item.grams}g`)
+    .join(", ");
   const totals = meals.reduce(
     (sum, meal) => ({
       kcal: sum.kcal + meal.totals.kcal,
@@ -376,29 +570,61 @@ export default function Dashboard() {
   const openMeal = (mealId: MealId) => {
     setActiveMeal(mealId);
     setFoodSearch("");
+    setShowAllFoods(false);
     setSelectedFood("");
-    setGrams(100);
+    setGrams("0");
     pushModal("meal", mealId);
   };
 
-  const addFood = (foodId: string, amount: number, mealId = activeMeal) => {
-    const food = foodById.get(foodId);
-    if (!food || !mealId || amount <= 0) return;
+  const addFoodItems = (items: DefaultMealItem[], mealId = activeMeal) => {
+    if (!mealId || items.length === 0) return;
     const addedAt = new Intl.DateTimeFormat("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
     }).format(new Date());
+    const newEntries = items.flatMap((item) => {
+      const food = foodById.get(item.foodId);
+      if (!food || !Number.isFinite(item.grams) || item.grams <= 0) return [];
+      return [{
+        id: makeId(),
+        foodId: item.foodId,
+        name: formatFoodLabel(food),
+        grams: item.grams,
+        addedAt,
+      }];
+    });
+    if (newEntries.length !== items.length) return;
     updateDay((current) => ({
       ...current,
       meals: {
         ...current.meals,
-        [mealId]: [...current.meals[mealId], { id: makeId(), foodId, name: formatFoodLabel(food), grams: amount, addedAt }],
+        [mealId]: [...current.meals[mealId], ...newEntries],
       },
     }));
     setFoodSearch("");
     setSelectedFood("");
-    setGrams(100);
+    setGrams("0");
+  };
+  const addFood = (foodId: string, amount: number, mealId = activeMeal) => {
+    addFoodItems([{ foodId, grams: amount }], mealId);
+  };
+  const saveMealDefault = (mealId: MealId, items: DefaultMealItem[]) => {
+    if (!items.length || items.some((item) => !foodById.has(item.foodId) || item.grams <= 0)) return;
+    updateData((current) => ({
+      ...current,
+      defaultMealItems: {
+        ...current.defaultMealItems,
+        [mealId]: items,
+      },
+    }));
+  };
+  const clearMealDefault = (mealId: MealId) => {
+    updateData((current) => {
+      const defaultMealItems = { ...current.defaultMealItems };
+      delete defaultMealItems[mealId];
+      return { ...current, defaultMealItems };
+    });
   };
 
   const copyYesterday = (mealId?: MealId) => {
@@ -457,6 +683,16 @@ export default function Dashboard() {
   };
   const currentStats = periodStats(sevenDayKeys);
   const currentWeights = sevenDayKeys.flatMap((key) => dataForView?.logs[key]?.weightKg ?? []);
+  const weightsInPeriod = sevenDayKeys.flatMap((date) => {
+    const weight = dataForView?.logs[date]?.weightKg;
+    return weight === undefined ? [] : [{ date, weight }];
+  });
+  const recentWeightEntries = Object.entries(dataForView?.logs ?? {})
+    .flatMap(([date, log]) => log.weightKg === undefined ? [] : [{ date, weight: log.weightKg }])
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-7);
+  const weightTrendEntries = (weightsInPeriod.length ? weightsInPeriod : recentWeightEntries)
+    .sort((a, b) => a.date.localeCompare(b.date));
   const currentAverageWeight = currentWeights.length
     ? currentWeights.reduce((sum, weight) => sum + weight, 0) / currentWeights.length
     : null;
@@ -584,6 +820,15 @@ export default function Dashboard() {
     setStorageError("");
     setSettingsMessage("All data cleared.");
   };
+
+  const MAX_GRAMS = 999;
+
+  function clampGrams(raw: string): string {
+    const digitsOnly = raw.replace(/\D/g, "");
+    if (!digitsOnly) return "";
+    const num = Math.min(MAX_GRAMS, Number(digitsOnly));
+    return String(num);
+  }
 
   const clampWeightInput = (raw: string): number | undefined => {
     if (raw === "") return undefined;
@@ -1150,6 +1395,8 @@ export default function Dashboard() {
               </div>
             </div>
 
+            <WeightTrendCard entries={weightTrendEntries} />
+
             <section
               className="mt-3 rounded-[17px] border border-divider bg-surface px-4 py-4 max-[600px]:px-3"
               aria-label="Daily intake and expenditure for the last seven days"
@@ -1370,60 +1617,117 @@ export default function Dashboard() {
                 placeholder="Search food..."
                 value={foodSearch}
                 onChange={(event) => {
-                  setFoodSearch(event.target.value);
+                  setFoodSearch(event.currentTarget.value);
+                  setShowAllFoods(false);
                   setSelectedFood("");
                 }}
                 className="min-h-11 w-full rounded-xl border border-divider bg-raised px-3.5 text-[15px] text-text outline-none placeholder:text-muted focus:border-[#777782]"
               />
 
-              <div className="grid max-h-[210px] gap-2 overflow-y-auto pr-0.5">
-                {filteredFoods.length === 0 ? (
-                  <p className="m-0 px-2 py-4 text-center text-sm text-muted">No foods found</p>
-                ) : (
-                  filteredFoods.map((food) => {
-                    const isPicked = selectedFood === food.id;
-                    return (
+              {foodSearch.trim() === "" && frequentFoods.length > 0 && (
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <p className="m-0 px-1 pt-1 text-[11px] font-semibold tracking-[0.8px] text-muted uppercase">
+                    Frequent
+                  </p>
+                  <div className="flex min-w-0 gap-2 overflow-x-auto pb-1">
+                    {frequentFoods.map(({ food, grams: commonGrams }) => (
                       <div
-                        key={food.id}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border p-1.5 transition-colors ${isPicked
-                          ? "border-active/60 bg-[#2d2d35] text-text ring-1 ring-[#A1FF4A]/40"
-                          : "border-transparent bg-raised text-text hover:bg-[#2f2f36]"
-                          }`}
+                        key={`frequent-${food.id}`}
+                        className="flex shrink-0 items-center rounded-full border border-divider bg-raised"
                       >
                         <button
                           type="button"
+                          onClick={() => addFood(food.id, commonGrams)}
+                          className="flex min-w-0 items-center gap-1.5 rounded-l-full py-2 pl-3 pr-1 text-left"
+                        >
+                          <span className="max-w-[120px] truncate text-sm font-medium text-text">
+                            {formatFoodLabel(food)}
+                          </span>
+                          <span className="shrink-0 text-xs tabular-nums text-muted">{commonGrams}g</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Choose custom grams for ${formatFoodLabel(food)}`}
                           onClick={() => {
                             setSelectedFood(food.id);
-                            setGrams(100);
+                            setGrams("0");
                           }}
-                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2 py-1 text-left"
+                          className="mr-1 inline-grid size-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-text"
                         >
-                          <span className="truncate text-[15px] font-medium text-text">{formatFoodLabel(food)}</span>
-                          <span className="text-xs tabular-nums text-muted">
-                            {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Edit ${formatFoodLabel(food)}`}
-                          onClick={() => openEditFood(food)}
-                          className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#b5b5bf] transition-colors hover:text-text"
-                        >
-                          <Icon name="edit" size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${formatFoodLabel(food)} from library`}
-                          onClick={() => deleteFood(food)}
-                          className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#c79898] transition-colors hover:bg-[rgba(190,100,100,0.12)]"
-                        >
-                          <Icon name="trash" size={16} />
+                          <Icon name="edit" size={14} />
                         </button>
                       </div>
-                    );
-                  })
-                )}
-              </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {foodSearch.trim() === "" && (
+                <button
+                  type="button"
+                  aria-expanded={showAllFoods}
+                  aria-controls="meal-all-foods"
+                  onClick={() => setShowAllFoods((current) => !current)}
+                  className="flex min-h-9 items-center justify-between rounded-lg border border-divider bg-raised px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-[#2f2f36]"
+                >
+                  <span>All foods ({filteredFoods.length})</span>
+                  <span className="text-xs text-muted">{showAllFoods ? "Hide" : "Show all"}</span>
+                </button>
+              )}
+
+              {(foodSearch.trim() !== "" || showAllFoods) && (
+                <div
+                  id="meal-all-foods"
+                  className="grid max-h-[210px] gap-2 overflow-y-auto pr-0.5"
+                >
+                  {filteredFoods.length === 0 ? (
+                    <p className="m-0 px-2 py-4 text-center text-sm text-muted">No foods found</p>
+                  ) : (
+                    filteredFoods.map((food) => {
+                      const isPicked = selectedFood === food.id;
+                      return (
+                        <div
+                          key={food.id}
+                          className={`flex w-full min-w-0 items-center gap-2 rounded-xl border p-1 transition-colors ${isPicked
+                            ? "border-active/60 bg-[#2d2d35] text-text ring-1 ring-[#A1FF4A]/40"
+                            : "border-transparent bg-raised text-text hover:bg-[#2f2f36]"
+                            }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedFood(food.id);
+                              setGrams("0");
+                            }}
+                            className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2 py-1 text-left"
+                          >
+                            <span className="truncate text-[15px] font-medium text-text">{formatFoodLabel(food)}</span>
+                            <span className="text-xs tabular-nums text-muted">
+                              {numberFormat.format(food.kcal)} kcal · P {food.protein} · F {food.fat} · C {food.carbs}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Edit ${formatFoodLabel(food)}`}
+                            onClick={() => openEditFood(food)}
+                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#b5b5bf] transition-colors hover:text-text"
+                          >
+                            <Icon name="edit" size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${formatFoodLabel(food)} from library`}
+                            onClick={() => deleteFood(food)}
+                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#c79898] transition-colors hover:bg-[rgba(190,100,100,0.12)]"
+                          >
+                            <Icon name="trash" size={16} />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
 
               {selectedFood && (
                 <div className="mt-1 flex flex-col gap-3 rounded-xl border border-divider bg-raised p-3">
@@ -1435,17 +1739,21 @@ export default function Dashboard() {
                       <span>Grams</span>
                       <input
                         id="meal-food-grams"
-                        type="number"
+                        type="text"
                         inputMode="numeric"
-                        min="1"
-                        step="1"
+                        placeholder="0"
                         value={grams}
-                        onChange={(event) => {
-                          const value = normalizeIntegerInput(event.target.value);
-                          event.target.value = value;
-                          setGrams(value === "" ? 0 : Math.max(1, Number(value)));
+                        onFocus={() => {
+                          if (grams === "0") setGrams("");
                         }}
-                        className="h-10 w-24 rounded-lg border border-divider bg-surface px-2.5 text-right text-base font-semibold tabular-nums text-text outline-none focus:border-[#777782]"
+                        onChange={(event) => {
+                          setGrams(clampGrams(event.currentTarget.value));
+                        }}
+                        onBlur={(event) => {
+                          const normalized = normalizeIntegerInput(clampGrams(event.currentTarget.value));
+                          setGrams(normalized || "0");
+                        }}
+                        className="h-10 w-16 rounded-lg border border-divider bg-surface px-2.5 text-center text-base font-semibold tabular-nums text-text outline-none focus:border-[#777782]"
                       />
                     </label>
                   </div>
@@ -1455,12 +1763,12 @@ export default function Dashboard() {
                       { label: "+10", next: (g: number) => g + 10 },
                       { label: "+25", next: (g: number) => g + 25 },
                       { label: "+50", next: (g: number) => g + 50 },
-                      { label: "100 g", next: () => 100 },
+                      { label: "+100", next: (g: number) => g + 100 },
                     ].map((stepBtn) => (
                       <button
                         key={stepBtn.label}
                         type="button"
-                        onClick={() => setGrams((prev) => Math.max(1, stepBtn.next(prev || 0)))}
+                        onClick={() => setGrams((prev) => String(stepBtn.next(Number(prev) || 0)))}
                         className="h-9 rounded-lg border border-divider bg-surface text-xs font-semibold tabular-nums text-text transition-colors hover:bg-[#323238]"
                       >
                         {stepBtn.label}
@@ -1468,33 +1776,85 @@ export default function Dashboard() {
                     ))}
                   </div>
 
+                  <p className="m-0 text-xs tabular-nums text-muted" aria-live="polite">
+                    {gramsAmount} g · {round(selectedFoodNutrition.kcal)} kcal · P {round(selectedFoodNutrition.protein)} · F {round(selectedFoodNutrition.fat)} · C {round(selectedFoodNutrition.carbs)}
+                  </p>
+
                   <button
                     type="button"
-                    onClick={() => addFood(selectedFood, grams)}
-                    disabled={grams <= 0}
+                    onClick={() => addFood(selectedFood, gramsAmount)}
+                    disabled={gramsAmount <= 0}
                     className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-active px-4 text-sm font-semibold text-ink transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    Add {grams > 0 ? `${grams} g` : ""} to {activeMealData.name}
+                    Add {gramsAmount > 0 ? `${gramsAmount} g` : ""} to {activeMealData.name}
                   </button>
                 </div>
               )}
             </section>
 
             <section className="flex flex-col gap-2" aria-label={`${activeMealData.name} logged foods`}>
-              <h3 className="m-0 px-0.5 text-base font-semibold text-text">Logged</h3>
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h3 className="m-0 text-base font-semibold text-text">Logged</h3>
+                <div className="flex items-center gap-2">
+                  {activeMealData.entries.length > 0 && (
+                    currentMealMatchesDefault ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#A1FF4A]" aria-label="Current items match saved default">
+                        <span aria-hidden="true">●</span> Default saved
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!canSaveCurrentMealDefault}
+                        onClick={() => saveMealDefault(
+                          activeMealData.id,
+                          activeMealData.entries.map(({ foodId, grams }) => ({ foodId, grams })),
+                        )}
+                        className="min-h-8 rounded-lg border border-divider bg-transparent px-2.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed"
+                      >
+                        {activeMealDefaultItems.length > 0 ? "Update default" : "Save as default"}
+                      </button>
+                    )
+                  )}
+                  {activeMealDefaultItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => clearMealDefault(activeMealData.id)}
+                      className="min-h-8 rounded-lg border border-divider bg-transparent px-2.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-text"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              {activeMealData.entries.length === 0 && hasUsableMealDefault && (
+                <button
+                  type="button"
+                  aria-label={`Add saved default foods to ${activeMealData.name}`}
+                  onClick={() => addFoodItems(
+                    validDefaultItems.map(({ foodId, grams }) => ({ foodId, grams })),
+                    activeMealData.id,
+                  )}
+                  className="flex min-w-0 flex-col items-start gap-1 rounded-xl border border-[#A1FF4A]/50 bg-active px-3.5 py-3 text-left text-ink transition-colors hover:brightness-105"
+                >
+                  <strong className="text-sm font-semibold">Add default</strong>
+                  <span className="w-full break-words text-xs tabular-nums text-ink/75">
+                    {defaultMealPreview} · {round(defaultMealKcal)} kcal
+                  </span>
+                </button>
+              )}
               {activeMealData.entries.length === 0 ? (
                 <p className="m-0 rounded-xl border border-dashed border-divider px-4 py-6 text-center text-sm text-muted">
                   Nothing logged yet
                 </p>
               ) : (
-                <div className="grid gap-2">
+                <div className="grid gap-1.5">
                   {activeMealData.entries.map((entry) => {
                     const nutrition = calculateFood(foodById.get(entry.foodId), entry.grams);
                     const foodLabel = formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name });
                     return (
                       <div
                         key={entry.id}
-                        className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl border border-divider bg-surface px-3.5 py-2.5"
+                        className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl border border-divider bg-surface px-3 py-2"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[15px] font-medium text-text">{foodLabel}</div>
@@ -1650,7 +2010,7 @@ export default function Dashboard() {
                 }));
                 setFoodSearch(editingFood ? "" : formatFoodLabel(food));
                 setSelectedFood(editingFood ? editingFood.id : food.id);
-                setGrams(100);
+                setGrams("0");
                 closeModal();
               }}
             >
