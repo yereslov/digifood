@@ -131,9 +131,9 @@ function MealEntryChip({ name, addedAt }: { name: string; addedAt?: string; }) {
   );
 }
 
-type WeightTrendEntry = { date: string; weight: number };
+type WeightTrendEntry = { date: string; weight: number; };
 
-function WeightTrendCard({ entries }: { entries: WeightTrendEntry[] }) {
+function WeightTrendCard({ entries }: { entries: WeightTrendEntry[]; }) {
   const first = entries[0];
   const latest = entries[entries.length - 1];
   const delta = first && latest ? latest.weight - first.weight : 0;
@@ -480,7 +480,7 @@ export default function Dashboard() {
   const filteredFoods = (data?.foods ?? []).filter((food) =>
     formatFoodLabel(food).toLocaleLowerCase().includes(foodSearch.trim().toLocaleLowerCase()),
   );
-  const frequentFoodCounts = new Map<string, { count: number; grams: Map<number, number> }>();
+  const frequentFoodCounts = new Map<string, { count: number; grams: Map<number, number>; }>();
   if (activeMeal) {
     Object.values(dataForView?.logs ?? {}).forEach((log) => {
       log.meals[activeMeal].forEach((entry) => {
@@ -898,7 +898,7 @@ export default function Dashboard() {
         <header className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]">
           <a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#" aria-label="Food Track home">
             <span className="grid size-[29px] shrink-0 place-items-center rounded-[9px] border border-divider bg-raised font-serif text-[20px] italic text-text">f</span>
-            <span>form<span className="font-normal text-[#b6b6bf]">daily</span></span>
+            <span>Чук<span className="">ченс</span></span>
           </a>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-2 text-[13px] text-muted"><span className="size-1.5 rounded-full bg-[#a7b49c]" /> On this device</span>
@@ -1629,18 +1629,18 @@ export default function Dashboard() {
                   <p className="m-0 px-1 pt-1 text-[11px] font-semibold tracking-[0.8px] text-muted uppercase">
                     Frequent
                   </p>
-                  <div className="flex min-w-0 gap-2 overflow-x-auto pb-1">
+                  <div className="flex min-w-0 flex-wrap gap-2">
                     {frequentFoods.map(({ food, grams: commonGrams }) => (
                       <div
                         key={`frequent-${food.id}`}
-                        className="flex shrink-0 items-center rounded-full border border-divider bg-raised"
+                        className="flex max-w-full items-center rounded-full border border-divider bg-raised"
                       >
                         <button
                           type="button"
                           onClick={() => addFood(food.id, commonGrams)}
-                          className="flex min-w-0 items-center gap-1.5 rounded-l-full py-2 pl-3 pr-1 text-left"
+                          className="flex min-w-0 items-center gap-1.5 rounded-l-full py-1.5 pl-3 pr-1 text-left"
                         >
-                          <span className="max-w-[120px] truncate text-sm font-medium text-text">
+                          <span className="max-w-[130px] truncate text-sm font-medium text-text">
                             {formatFoodLabel(food)}
                           </span>
                           <span className="shrink-0 text-xs tabular-nums text-muted">{commonGrams}g</span>
@@ -1652,9 +1652,9 @@ export default function Dashboard() {
                             setSelectedFood(food.id);
                             setGrams("0");
                           }}
-                          className="mr-1 inline-grid size-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-text"
+                          className="mr-1 inline-grid size-6 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-text"
                         >
-                          <Icon name="edit" size={14} />
+                          <Icon name="edit" size={13} />
                         </button>
                       </div>
                     ))}
