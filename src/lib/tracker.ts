@@ -39,7 +39,7 @@ export type FoodEntry = FoodEntryBase & (
     fat: number;
     carbs: number;
     kcal: number;
-    nutritionBasis?: "per100g";
+    nutritionBasis?: "per100g" | "directTotal";
   }
 );
 
@@ -245,7 +245,11 @@ export function isTrackerData(value: unknown): value is TrackerDataInput {
 
         if (typeof entry.foodId === "string") return entry.nutritionBasis === undefined;
         if (entry.foodId !== undefined) return false;
-        return (entry.nutritionBasis === undefined || entry.nutritionBasis === "per100g") &&
+        return (
+          entry.nutritionBasis === undefined ||
+          entry.nutritionBasis === "per100g" ||
+          entry.nutritionBasis === "directTotal"
+        ) &&
           ["kcal", "protein", "fat", "carbs"].every((key) =>
             isNonNegativeNumber(entry[key]),
           );

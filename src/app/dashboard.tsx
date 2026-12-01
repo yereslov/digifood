@@ -25,17 +25,16 @@ type MainTab = "food" | "track" | "stats";
 type FoodDraftField = "protein" | "fat" | "carbs" | "kcal";
 type FoodDraft = Record<FoodDraftField, string>;
 type QuickDraft = FoodDraft & { name: string; grams: string; };
+type QuickEntryMode = "per100g" | "directTotal";
 const FOOD_DRAFT_LIMITS: Record<FoodDraftField, number> = {
   protein: 100,
   fat: 100,
   carbs: 100,
   kcal: 900,
 };
-const QUICK_DRAFT_LIMITS: Record<FoodDraftField, number> = {
-  protein: 100,
-  fat: 100,
-  carbs: 100,
-  kcal: 900,
+const QUICK_DRAFT_LIMITS: Record<QuickEntryMode, Record<FoodDraftField, number>> = {
+  per100g: { protein: 100, fat: 100, carbs: 100, kcal: 900 },
+  directTotal: { protein: 999, fat: 999, carbs: 999, kcal: 5000 },
 };
 type ModalHistoryState = {
   foodTrackModal?: {
@@ -107,12 +106,30 @@ const foodMacroMaxAllowed = (draft: FoodDraft, field: Exclude<FoodDraftField, "k
     .reduce((sum, macro) => sum + parseFoodDraftValue(draft[macro], macro), 0);
   return Math.max(0, Number((100 - otherMacrosSum).toFixed(1)));
 };
+const directTotalMacroMaxAllowed = (
+  draft: FoodDraft,
+  field: Exclude<FoodDraftField, "kcal">,
+): number => {
+  const caloriesPerGram = field === "fat" ? 9 : 4;
+  const otherCalories = (["protein", "fat", "carbs"] as const)
+    .filter((macro) => macro !== field)
+    .reduce((sum, macro) => {
+      const value = Number(draft[macro]);
+      return sum + (Number.isFinite(value) ? value : 0) * (macro === "fat" ? 9 : 4);
+    }, 0);
+  const remaining = Math.max(0, 5000 - otherCalories);
+  return Math.min(999, Math.floor((remaining / caloriesPerGram) * 10) / 10);
+};
 const normalizeFoodDraftValue = (raw: string, field: FoodDraftField): string => {
   const normalized = normalizeFoodDraftInput(raw, field);
   return normalized.endsWith(".") ? normalized.slice(0, -1) : normalized;
 };
-const normalizeQuickDraftValue = (raw: string, field: FoodDraftField): string => {
-  const normalized = normalizeFoodDraftInput(raw, field, QUICK_DRAFT_LIMITS[field]);
+const normalizeQuickDraftValue = (
+  raw: string,
+  field: FoodDraftField,
+  mode: QuickEntryMode = "per100g",
+): string => {
+  const normalized = normalizeFoodDraftInput(raw, field, QUICK_DRAFT_LIMITS[mode][field]);
   return normalized.endsWith(".") ? normalized.slice(0, -1) : normalized;
 };
 const round = (value: number) => Math.round(value);
@@ -337,7 +354,7 @@ function Icon({
   );
 }
 
-function LogoIcon({ size = 29 }: { size?: number }) {
+function LogoIcon({ size = 29 }: { size?: number; }) {
   return (
     <svg
       aria-hidden="true"
@@ -367,6 +384,7 @@ export default function Dashboard() {
   const [selectedFood, setSelectedFood] = useState("");
   const [grams, setGrams] = useState("0");
   const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [quickEntryMode, setQuickEntryMode] = useState<QuickEntryMode>("per100g");
   const [quickDraft, setQuickDraft] = useState<QuickDraft>({
     name: "",
     grams: "0",
@@ -702,6 +720,7 @@ export default function Dashboard() {
   };
   const resetQuickDraft = () => {
     setQuickDraft({ name: "", grams: "0", protein: "0", fat: "0", carbs: "0", kcal: "0" });
+    setQuickEntryMode("per100g");
     setQuickKcalManuallyEdited(false);
     setQuickEditingId(null);
   };
@@ -711,38 +730,50 @@ export default function Dashboard() {
   };
   const editQuickEntry = (entry: FoodEntry) => {
     if (entry.foodId !== undefined) return;
+    const mode: QuickEntryMode = entry.nutritionBasis === "per100g" ? "per100g" : "directTotal";
     const per100 = (value: number | undefined) =>
-      entry.nutritionBasis === "per100g" || entry.grams <= 0
+      mode === "per100g" || entry.grams <= 0
         ? value ?? 0
         : ((value ?? 0) * 100) / entry.grams;
-    const protein = normalizeQuickDraftValue(String(per100(entry.protein)), "protein");
+    const valueForMode = (value: number | undefined) =>
+      mode === "per100g" ? per100(value) : value ?? 0;
+    const protein = normalizeQuickDraftValue(String(valueForMode(entry.protein)), "protein", mode);
     const partialDraft: FoodDraft = { protein, fat: "", carbs: "", kcal: "" };
     const fat = normalizeFoodDraftInput(
-      String(per100(entry.fat)),
+      String(valueForMode(entry.fat)),
       "fat",
-      foodMacroMaxAllowed(partialDraft, "fat"),
+      mode === "per100g"
+        ? foodMacroMaxAllowed(partialDraft, "fat")
+        : QUICK_DRAFT_LIMITS.directTotal.fat,
     );
     partialDraft.fat = fat;
     const carbs = normalizeFoodDraftInput(
-      String(per100(entry.carbs)),
+      String(valueForMode(entry.carbs)),
       "carbs",
-      foodMacroMaxAllowed(partialDraft, "carbs"),
+      mode === "per100g"
+        ? foodMacroMaxAllowed(partialDraft, "carbs")
+        : QUICK_DRAFT_LIMITS.directTotal.carbs,
     );
     setQuickDraft({
       name: entry.name,
       grams: String(Math.min(999, entry.grams)),
       protein,
-      fat: normalizeQuickDraftValue(fat, "fat"),
-      carbs: normalizeQuickDraftValue(carbs, "carbs"),
-      kcal: normalizeQuickDraftValue(String(per100(entry.kcal)), "kcal"),
+      fat,
+      carbs,
+      kcal: normalizeQuickDraftValue(String(valueForMode(entry.kcal)), "kcal", mode),
     });
+    setQuickEntryMode(mode);
     setQuickKcalManuallyEdited(true);
     setQuickEditingId(entry.id);
     setShowQuickAdd(true);
   };
   const updateQuickMacro = (field: Exclude<FoodDraftField, "kcal">, rawValue: string) => {
     setQuickDraft((current) => {
-      const maxAllowed = foodMacroMaxAllowed(current, field);
+      const maxAllowed = quickEntryMode === "per100g"
+        ? foodMacroMaxAllowed(current, field)
+        : quickKcalManuallyEdited
+          ? QUICK_DRAFT_LIMITS.directTotal[field]
+          : directTotalMacroMaxAllowed(current, field);
       const value = normalizeFoodDraftInput(rawValue, field, maxAllowed);
       const next = { ...current, [field]: value };
       if (!quickKcalManuallyEdited) {
@@ -755,17 +786,52 @@ export default function Dashboard() {
       return next;
     });
   };
+  const updateQuickEntryMode = (mode: QuickEntryMode) => {
+    setQuickEntryMode(mode);
+    setQuickDraft((current) => {
+      const protein = normalizeFoodDraftInput(
+        current.protein,
+        "protein",
+        QUICK_DRAFT_LIMITS[mode].protein,
+      );
+      const next = { ...current, protein };
+      next.fat = normalizeFoodDraftInput(
+        current.fat,
+        "fat",
+        mode === "per100g"
+          ? foodMacroMaxAllowed(next, "fat")
+          : QUICK_DRAFT_LIMITS.directTotal.fat,
+      );
+      next.carbs = normalizeFoodDraftInput(
+        current.carbs,
+        "carbs",
+        mode === "per100g"
+          ? foodMacroMaxAllowed(next, "carbs")
+          : QUICK_DRAFT_LIMITS.directTotal.carbs,
+      );
+      if (!quickKcalManuallyEdited) {
+        next.kcal = String(Math.round(
+          (Number(next.protein) || 0) * 4 +
+          (Number(next.fat) || 0) * 9 +
+          (Number(next.carbs) || 0) * 4,
+        ));
+      }
+      return next;
+    });
+  };
   const submitQuickAdd = () => {
-    if (!activeMeal || !selectedDate || (Number(clampGrams(quickDraft.grams)) || 0) <= 0) return;
-    const entry = {
+    const entryGrams = Math.min(999, Number(clampGrams(quickDraft.grams)) || 0);
+    if (!activeMeal || !selectedDate || (quickEntryMode === "per100g" && entryGrams <= 0)) return;
+    const limits = QUICK_DRAFT_LIMITS[quickEntryMode];
+    const entry: FoodEntry = {
       id: quickEditingId ?? makeId(),
       name: quickDraft.name.trim() || "Quick item",
-      grams: Math.min(999, Number(clampGrams(quickDraft.grams)) || 0),
-      protein: Number(normalizeFoodDraftInput(quickDraft.protein, "protein", QUICK_DRAFT_LIMITS.protein)) || 0,
-      fat: Number(normalizeFoodDraftInput(quickDraft.fat, "fat", QUICK_DRAFT_LIMITS.fat)) || 0,
-      carbs: Number(normalizeFoodDraftInput(quickDraft.carbs, "carbs", QUICK_DRAFT_LIMITS.carbs)) || 0,
-      kcal: Number(normalizeFoodDraftInput(quickDraft.kcal, "kcal", QUICK_DRAFT_LIMITS.kcal)) || 0,
-      nutritionBasis: "per100g" as const,
+      grams: entryGrams,
+      protein: Number(normalizeFoodDraftInput(quickDraft.protein, "protein", limits.protein)) || 0,
+      fat: Number(normalizeFoodDraftInput(quickDraft.fat, "fat", limits.fat)) || 0,
+      carbs: Number(normalizeFoodDraftInput(quickDraft.carbs, "carbs", limits.carbs)) || 0,
+      kcal: Number(normalizeFoodDraftInput(quickDraft.kcal, "kcal", limits.kcal)) || 0,
+      nutritionBasis: quickEntryMode,
       ...(quickEditingId ? {} : {
         addedAt: new Intl.DateTimeFormat("en-GB", {
           hour: "2-digit",
@@ -1024,7 +1090,7 @@ export default function Dashboard() {
   }
 
   const quickPreviewGrams = Number(clampGrams(quickDraft.grams)) || 0;
-  const quickPreviewFactor = quickPreviewGrams / 100;
+  const quickPreviewFactor = quickEntryMode === "per100g" ? quickPreviewGrams / 100 : 1;
   const quickPreview = {
     kcal: Math.round((Number(quickDraft.kcal) || 0) * quickPreviewFactor),
     protein: Math.round((Number(quickDraft.protein) || 0) * quickPreviewFactor),
@@ -1100,7 +1166,7 @@ export default function Dashboard() {
         <header className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]">
           <a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#" aria-label="Food Track home">
             <span className="shrink-0"><LogoIcon /></span>
-            <span>Чук<span className="text-muted">ченс</span></span>
+            <span>Чук<span className="text-active ">Ченс</span></span>
           </a>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-2 text-[13px] text-muted"><span className="size-1.5 rounded-full bg-deficit" /> On this device</span>
@@ -1319,13 +1385,26 @@ export default function Dashboard() {
 
             <section
               className={mealLayout === "list"
-                ? "grid min-w-0 max-w-full grid-cols-1 gap-3"
-                : "flex min-w-0 max-w-full snap-x snap-mandatory gap-3 overflow-x-auto pb-1"}
+                ? "grid min-w-0 max-w-full grid-cols-1 items-start gap-3"
+                : "flex min-w-0 max-w-full snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}
               aria-label="Meals"
             >
               {meals.map((meal) => (
-                <article className={`min-w-0 rounded-[17px] border border-divider bg-surface relative overflow-hidden p-0 ${mealLayout === "carousel" ? "w-[min(82vw,310px)] shrink-0 snap-start" : ""}`} key={meal.id}>
-                  <button className="block w-full min-w-0 cursor-pointer bg-transparent p-4 px-5 text-left" type="button" onClick={() => openMeal(meal.id)} aria-label={`Open ${meal.name} meal`}>
+                <article
+                  className={`relative min-w-0 mb-2 cursor-pointer rounded-[17px] border border-divider bg-surface p-0 transition-colors hover:border-active/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-active ${mealLayout === "carousel" ? "w-[min(82vw,310px)] shrink-0 snap-start" : ""}`}
+                  key={meal.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${meal.name} meal`}
+                  onClick={() => openMeal(meal.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openMeal(meal.id);
+                    }
+                  }}
+                >
+                  <div className="block w-full min-w-0 p-4 px-5 text-left">
                     <div className="flex min-w-0 items-center justify-between gap-3">
                       <div className="flex min-w-0 flex-col gap-1"><h3 className="m-0 text-[18px] font-semibold text-text max-[600px]:text-[17px]">{meal.name}</h3><span className="text-[13px] text-muted max-[600px]:text-xs">{MEAL_WINDOWS[meal.id]}</span></div>
                       <div className="flex shrink-0 flex-col items-end gap-[3px]"><strong className="text-[15px] font-semibold tabular-nums text-text max-[600px]:text-sm max-[380px]:text-[13px]">{numberFormat.format(round(meal.totals.kcal))} kcal</strong><span className="text-[13px] text-muted max-[600px]:text-xs max-[380px]:text-[11px]">{round(meal.totals.protein)} g protein</span></div>
@@ -1337,7 +1416,7 @@ export default function Dashboard() {
                         <span className="meal-card-preview-empty">No foods yet</span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 </article>
               ))}
             </section>
@@ -1861,6 +1940,25 @@ export default function Dashboard() {
                   className="grid gap-3 rounded-xl border border-[#A1FF4A]/30 bg-raised p-3"
                   aria-label={quickEditingId ? "Edit quick-added item" : "Quick add food"}
                 >
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-divider bg-surface p-1">
+                    {([
+                      { mode: "per100g", label: "Per 100 g" },
+                      { mode: "directTotal", label: "Direct total" },
+                    ] as const).map(({ mode, label }) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={quickEntryMode === mode}
+                        onClick={() => updateQuickEntryMode(mode)}
+                        className={`min-h-6 rounded-md px-2 text-xs font-semibold transition-colors ${quickEntryMode === mode
+                            ? "bg-active text-ink"
+                            : "text-muted hover:bg-raised hover:text-text"
+                          }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                   <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
                     Name <span className="sr-only">optional</span>
                     <input
@@ -1876,10 +1974,10 @@ export default function Dashboard() {
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     {([
-                      { field: "protein", label: "Protein", unit: "g / 100 g" },
-                      { field: "fat", label: "Fat", unit: "g / 100 g" },
-                      { field: "carbs", label: "Carbs", unit: "g / 100 g" },
-                      { field: "kcal", label: "Calories", unit: "kcal / 100 g" },
+                      { field: "protein", label: "Protein", unit: quickEntryMode === "per100g" ? "g / 100 g" : "g total" },
+                      { field: "fat", label: "Fat", unit: quickEntryMode === "per100g" ? "g / 100 g" : "g total" },
+                      { field: "carbs", label: "Carbs", unit: quickEntryMode === "per100g" ? "g / 100 g" : "g total" },
+                      { field: "kcal", label: "Calories", unit: quickEntryMode === "per100g" ? "kcal / 100 g" : "kcal total" },
                     ] as const).map(({ field, label, unit }) => (
                       <label key={field} className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
                         <span className="inline-flex items-center gap-1.5">
@@ -1896,7 +1994,11 @@ export default function Dashboard() {
                           value={quickDraft[field]}
                           onChange={(event) => {
                             if (field === "kcal") {
-                              const kcal = normalizeFoodDraftInput(event.currentTarget.value, "kcal", QUICK_DRAFT_LIMITS.kcal);
+                              const kcal = normalizeFoodDraftInput(
+                                event.currentTarget.value,
+                                "kcal",
+                                QUICK_DRAFT_LIMITS[quickEntryMode].kcal,
+                              );
                               setQuickKcalManuallyEdited(true);
                               setQuickDraft((current) => ({ ...current, kcal }));
                             } else {
@@ -1905,14 +2007,14 @@ export default function Dashboard() {
                           }}
                           onBlur={() => setQuickDraft((current) => ({
                             ...current,
-                            [field]: normalizeQuickDraftValue(current[field], field),
+                            [field]: normalizeQuickDraftValue(current[field], field, quickEntryMode),
                           }))}
                           className="min-h-10 w-full rounded-lg border border-divider bg-surface px-3 text-sm tabular-nums text-text outline-none focus:border-focus"
                         />
                       </label>
                     ))}
                     <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
-                      Weight (g)
+                      Weight (g){quickEntryMode === "directTotal" ? " · optional" : ""}
                       <input
                         type="text"
                         inputMode="numeric"
@@ -1935,7 +2037,9 @@ export default function Dashboard() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs tabular-nums text-muted">
-                        Portion <span className="ml-1">{quickPreviewGrams} g</span>
+                        {quickEntryMode === "per100g"
+                          ? <>Portion <span className="ml-1">{quickPreviewGrams} g</span></>
+                          : "Total"}
                       </span>
                       <strong className="text-sm font-semibold tabular-nums text-text">
                         {quickPreview.kcal} kcal
@@ -1959,7 +2063,7 @@ export default function Dashboard() {
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={quickPreviewGrams <= 0}
+                      disabled={quickEntryMode === "per100g" && quickPreviewGrams <= 0}
                       className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg bg-active px-3 text-sm font-semibold text-ink transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {quickEditingId ? "Update item" : `Add to ${activeMealData.name}`}
