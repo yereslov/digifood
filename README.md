@@ -1,6 +1,6 @@
 # formdaily
 
-A mobile-first calorie journal with Food, Track, and Stats tabs. Daily expenditure, water, and morning weight are entered manually. Everything is stored in this browser's `localStorage`; there is no account, backend, or external data service. A JSON backup can be exported to a file or copied to the clipboard, then restored from a file or clipboard.
+A mobile-first calorie journal with Food, Track, and Stats tabs. Daily expenditure and body weight are entered manually. Everything is stored in this browser's `localStorage`; there is no account, backend, or external data service. A JSON backup can be exported to a file or copied to the clipboard, then restored from a file or clipboard.
 
 ## Run locally
 

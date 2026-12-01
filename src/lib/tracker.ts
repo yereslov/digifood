@@ -51,10 +51,7 @@ export type DefaultMealItem = {
 export type DayLog = {
   meals: Record<MealId, FoodEntry[]>;
   expenditureKcal?: number;
-  waterMl: number;
   weightKg?: number;
-  steps?: number;
-  workouts?: { id: string; name: string; calories: number }[];
 };
 
 export type Settings = {
@@ -62,8 +59,6 @@ export type Settings = {
   baseExpenditure: number;
   proteinTarget: number;
   fatTarget: number;
-  stepRate?: number;
-  waterTarget: number;
 };
 
 export type TrackerData = {
@@ -74,14 +69,23 @@ export type TrackerData = {
   defaultMealItems?: Partial<Record<MealId, DefaultMealItem[]>>;
 };
 
-type TrackerDataInput = Omit<TrackerData, "settings"> & {
-  settings: Omit<Settings, "fatTarget"> & { fatTarget?: number };
+type LegacyDayLog = DayLog & {
+  waterMl?: number;
+  steps?: number;
+  workouts?: { id: string; name: string; calories: number }[];
 };
 
-export const emptyDay = (expenditureKcal = 2050): DayLog => ({
+type TrackerDataInput = Omit<TrackerData, "settings" | "logs"> & {
+  logs: Record<string, LegacyDayLog>;
+  settings: Omit<Settings, "fatTarget"> & {
+    fatTarget?: number;
+    stepRate?: number;
+    waterTarget?: number;
+  };
+};
+
+export const emptyDay = (): DayLog => ({
   meals: { breakfast: [], lunch: [], dinner: [], snacks: [] },
-  expenditureKcal,
-  waterMl: 0,
 });
 
 export function localDateKey(date: Date): string {
@@ -124,7 +128,6 @@ export function createSeedData(today: string): TrackerData {
     baseExpenditure: 2050,
     proteinTarget: 150,
     fatTarget: Math.round((1950 * 0.3) / 9),
-    waterTarget: 2500,
   };
   const logs: TrackerData["logs"] = {};
   const sampleDays: { weight: number; expenditure: number; meals: [string, number][] }[] = [
@@ -150,9 +153,9 @@ export function createSeedData(today: string): TrackerData {
       });
     });
     logs[offsetDateKey(today, -dayOffset)] = {
-      ...emptyDay(sample.expenditure),
+      ...emptyDay(),
+      expenditureKcal: sample.expenditure,
       meals,
-      waterMl: 1250 + (4 - dayOffset) * 250,
       weightKg: sample.weight,
     };
   }
@@ -170,7 +173,6 @@ export function createEmptyData(): TrackerData {
       baseExpenditure: 0,
       proteinTarget: 0,
       fatTarget: 0,
-      waterTarget: 0,
     },
   };
 }
@@ -216,17 +218,18 @@ export function isTrackerData(value: unknown): value is TrackerDataInput {
       (food.brand === undefined || typeof food.brand === "string") &&
       ["kcal", "protein", "fat", "carbs"].every((key) => isNonNegativeNumber(food[key])),
   );
-  const settingsValid = ["intakeTarget", "baseExpenditure", "proteinTarget", "waterTarget"].every(
+  const settingsValid = ["intakeTarget", "baseExpenditure", "proteinTarget"].every(
     (key) => isNonNegativeNumber(settings[key]),
   ) &&
     (settings.fatTarget === undefined || isNonNegativeNumber(settings.fatTarget)) &&
-    (settings.stepRate === undefined || isNonNegativeNumber(settings.stepRate));
+    (settings.stepRate === undefined || isNonNegativeNumber(settings.stepRate)) &&
+    (settings.waterTarget === undefined || isNonNegativeNumber(settings.waterTarget));
   const defaultMealItemsValid =
     value.defaultMealItems === undefined || isDefaultMealItems(value.defaultMealItems);
   const logsValid = Object.values(logs).every((log) => {
     if (!isRecord(log) || !isRecord(log.meals)) return false;
     const meals = log.meals;
-    if (!isNonNegativeNumber(log.waterMl)) return false;
+    if (log.waterMl !== undefined && !isNonNegativeNumber(log.waterMl)) return false;
     if (log.expenditureKcal !== undefined && !isNonNegativeNumber(log.expenditureKcal)) return false;
     if (log.weightKg !== undefined && !isNonNegativeNumber(log.weightKg)) return false;
     if (log.steps !== undefined && !isNonNegativeNumber(log.steps)) return false;
@@ -272,8 +275,13 @@ export function normalizeTrackerData(value: unknown): TrackerData | null {
         key,
         {
           meals: log.meals,
-          expenditureKcal: log.expenditureKcal ?? value.settings.baseExpenditure + legacyActivity,
-          waterMl: log.waterMl,
+          ...(
+            log.expenditureKcal !== undefined
+              ? { expenditureKcal: log.expenditureKcal }
+              : legacyActivity > 0
+                ? { expenditureKcal: value.settings.baseExpenditure + legacyActivity }
+                : {}
+          ),
           ...(log.weightKg === undefined ? {} : { weightKg: log.weightKg }),
         },
       ];
@@ -286,7 +294,9 @@ export function normalizeTrackerData(value: unknown): TrackerData | null {
     logs,
     ...(value.defaultMealItems === undefined ? {} : { defaultMealItems: value.defaultMealItems }),
     settings: {
-      ...value.settings,
+      intakeTarget: value.settings.intakeTarget,
+      baseExpenditure: value.settings.baseExpenditure,
+      proteinTarget: value.settings.proteinTarget,
       fatTarget: value.settings.fatTarget ?? Math.round((value.settings.intakeTarget * 0.3) / 9),
     },
   };
