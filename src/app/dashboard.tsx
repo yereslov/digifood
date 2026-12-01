@@ -6,6 +6,7 @@ import {
   DefaultMealItem,
   emptyDay,
   Food,
+  FoodEntry,
   formatDate,
   formatFoodLabel,
   MealId,
@@ -19,10 +20,18 @@ import {
 } from "@/lib/tracker";
 
 type Modal = "meal" | "new-food" | "settings" | null;
+type ThemePreference = "light" | "dark";
 type MainTab = "food" | "track" | "stats";
 type FoodDraftField = "protein" | "fat" | "carbs" | "kcal";
 type FoodDraft = Record<FoodDraftField, string>;
+type QuickDraft = FoodDraft & { name: string; grams: string; };
 const FOOD_DRAFT_LIMITS: Record<FoodDraftField, number> = {
+  protein: 100,
+  fat: 100,
+  carbs: 100,
+  kcal: 900,
+};
+const QUICK_DRAFT_LIMITS: Record<FoodDraftField, number> = {
   protein: 100,
   fat: 100,
   carbs: 100,
@@ -44,6 +53,16 @@ const MEAL_WINDOWS: Record<MealId, string> = {
 
 const numberFormat = new Intl.NumberFormat("en");
 const makeId = () => crypto.randomUUID();
+const THEME_STORAGE_KEY = "food-track-theme-v1";
+
+function applyDocumentTheme(theme: ThemePreference) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute(
+    "content",
+    theme === "light" ? "#FFFFFF" : "#121214",
+  );
+}
+
 const normalizeIntegerInput = (raw: string): string => {
   const normalized = raw.replace(",", "").replace(/[^\d]/g, "");
   if (normalized === "") return "";
@@ -92,6 +111,10 @@ const normalizeFoodDraftValue = (raw: string, field: FoodDraftField): string => 
   const normalized = normalizeFoodDraftInput(raw, field);
   return normalized.endsWith(".") ? normalized.slice(0, -1) : normalized;
 };
+const normalizeQuickDraftValue = (raw: string, field: FoodDraftField): string => {
+  const normalized = normalizeFoodDraftInput(raw, field, QUICK_DRAFT_LIMITS[field]);
+  return normalized.endsWith(".") ? normalized.slice(0, -1) : normalized;
+};
 const round = (value: number) => Math.round(value);
 
 function calculateFood(food: Food | undefined, grams: number) {
@@ -105,12 +128,31 @@ function calculateFood(food: Food | undefined, grams: number) {
   };
 }
 
+function calculateEntryNutrition(foodById: Map<string, Food>, entry: FoodEntry) {
+  if (entry.foodId !== undefined) return calculateFood(foodById.get(entry.foodId), entry.grams);
+  if (entry.nutritionBasis === "per100g") {
+    const factor = entry.grams / 100;
+    return {
+      kcal: entry.kcal * factor,
+      protein: entry.protein * factor,
+      fat: entry.fat * factor,
+      carbs: entry.carbs * factor,
+    };
+  }
+  return {
+    kcal: entry.kcal ?? 0,
+    protein: entry.protein ?? 0,
+    fat: entry.fat ?? 0,
+    carbs: entry.carbs ?? 0,
+  };
+}
+
 function mealNutrition(data: TrackerData, foodById: Map<string, Food>, key: string) {
   const day = data.logs[key];
   if (!day) return null;
   return Object.values(day.meals).flat().reduce(
     (sum, entry) => {
-      const values = calculateFood(foodById.get(entry.foodId), entry.grams);
+      const values = calculateEntryNutrition(foodById, entry);
       return {
         kcal: sum.kcal + values.kcal,
         protein: sum.protein + values.protein,
@@ -124,7 +166,7 @@ function mealNutrition(data: TrackerData, foodById: Map<string, Food>, key: stri
 
 function MealEntryChip({ name, addedAt }: { name: string; addedAt?: string; }) {
   return (
-    <span className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-white/10 p-2">
+    <span className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-raised p-2">
       <span className="min-w-0 truncate">{name}</span>
       {addedAt && <span className="shrink-0 tabular-nums">{addedAt}</span>}
     </span>
@@ -248,7 +290,7 @@ function WeightTrendCard({ entries }: { entries: WeightTrendEntry[]; }) {
               cx={point.x}
               cy={point.y}
               r={index === points.length - 1 ? 4 : 2.75}
-              fill={index === points.length - 1 ? "#A1FF4A" : "#121214"}
+              fill={index === points.length - 1 ? "#A1FF4A" : "var(--color-background)"}
               stroke="#A1FF4A"
               strokeWidth="2"
             />
@@ -269,7 +311,7 @@ function Icon({
   name,
   size = 18,
 }: {
-  name: "settings" | "left" | "right" | "plus" | "copy" | "trash" | "edit" | "close" | "calendar" | "food" | "track" | "stats";
+  name: "settings" | "left" | "right" | "plus" | "copy" | "trash" | "edit" | "close" | "calendar" | "food" | "track" | "stats" | "sun" | "moon";
   size?: number;
 }) {
   const paths = {
@@ -285,6 +327,8 @@ function Icon({
     food: <><path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 3v18M17 3c3 2 3 7 0 9" /></>,
     track: <><path d="M4 19V5M4 19h17" /><path d="m7 15 4-4 3 2 6-7" /></>,
     stats: <><path d="M4 19V5M4 19h17" /><path d="M8 16v-4m5 4V8m5 8v-7" /></>,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
+    moon: <path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z" />,
   };
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -293,7 +337,23 @@ function Icon({
   );
 }
 
+function LogoIcon({ size = 29 }: { size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 512 512"
+      fill="currentColor"
+    >
+      <path d="M474.38,192.05c-14.413-36.829-43.214-67.2-80.869-80.423c-40.875-14.34-83.482-6.199-123.937,4.969c-0.769-22.101,1.1-44.266,4.24-66.149c1.78-12.349,10.301-37.897-10.836-38.771c-17.545-0.728-17.594,22.756-19.301,34.733c-3.302,22.975-5.252,46.258-4.621,69.483c-9.719-1.618-19.316-5.236-28.996-7.243c-14.437-2.978-29.141-4.839-43.894-4.856c-28.429,0-56.486,7.534-79.881,23.987c-45.431,31.966-63.122,87.74-62.353,141.328c0.841,58.023,20.49,113.432,53.548,160.758c14.591,20.895,31.367,40.932,52.1,56.008c20.15,14.647,42.656,21.51,67.087,25.005c10.375,1.498,20.936,1.538,31.277-0.153c9.032-1.472,17.488-5.284,26.446-6.798c6.766-1.141,16.307,4.184,22.853,5.64c11.16,2.509,22.644,3.027,34.013,1.732c41.604-4.742,74.565-23.509,101.942-54.973C473.409,387.13,509.291,281.19,474.38,192.05z M446.947,333.962c-7.697,26.981-19.876,51.647-35.624,74.791c-13.943,20.491-30.104,40.795-50.821,54.794c-19.026,12.843-44.776,19.859-67.718,17.755c-11.67-1.06-22.295-6.668-33.883-7.769c-12.973-1.221-24.965,5.721-37.614,7.445c-49.736,6.766-89.018-27.02-115.99-64.464c-33.09-45.95-52.723-100.85-50.854-157.942c1.716-52.318,26.657-106.303,81.112-120.628c27.24-7.153,55.928-3.042,82.754,3.861c11.613,2.97,23.598,7.793,35.648,8.44c9.274,1.068,19.479-3.172,28.243-5.584c52.472-14.437,111.547-17.934,148.085,30.104C464.03,219.12,461.521,282.962,446.947,333.962z" />
+      <path fill="#A1FF4A" d="M221.561,59.204c1.951-57.344-62.903-66.302-86.04-54.9C141.55,70.436,192.007,71.892,221.561,59.204z" />
+    </svg>
+  );
+}
+
 export default function Dashboard() {
+  const [theme, setTheme] = useState<ThemePreference>("dark");
   const [data, setData] = useState<TrackerData | null>(null);
   const [ready, setReady] = useState(false);
   const [selectedDate, setSelectedDate] = useState("");
@@ -306,6 +366,17 @@ export default function Dashboard() {
   const [showAllFoods, setShowAllFoods] = useState(false);
   const [selectedFood, setSelectedFood] = useState("");
   const [grams, setGrams] = useState("0");
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [quickDraft, setQuickDraft] = useState<QuickDraft>({
+    name: "",
+    grams: "0",
+    protein: "0",
+    fat: "0",
+    carbs: "0",
+    kcal: "0",
+  });
+  const [quickKcalManuallyEdited, setQuickKcalManuallyEdited] = useState(false);
+  const [quickEditingId, setQuickEditingId] = useState<string | null>(null);
   const [waterDraft, setWaterDraft] = useState({ date: "", value: "" });
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -353,6 +424,23 @@ export default function Dashboard() {
     setModal(null);
     setActiveMeal(null);
   };
+
+  useEffect(() => {
+    try {
+      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const initialTheme: ThemePreference =
+        savedTheme === "light" || savedTheme === "dark" ? savedTheme : "dark";
+      applyDocumentTheme(initialTheme);
+      queueMicrotask(() => setTheme(initialTheme));
+    } catch (error) {
+      applyDocumentTheme("dark");
+      queueMicrotask(() => setTheme("dark"));
+      const message = error instanceof Error
+        ? `Could not read your theme preference: ${error.message}`
+        : "Could not read your theme preference.";
+      queueMicrotask(() => setStorageError(message));
+    }
+  }, []);
 
   useEffect(() => {
     const syncModalFromUrl = () => {
@@ -461,7 +549,7 @@ export default function Dashboard() {
     const entries = day.meals[meal.id];
     const totals = entries.reduce(
       (sum, entry) => {
-        const values = calculateFood(foodById.get(entry.foodId), entry.grams);
+        const values = calculateEntryNutrition(foodById, entry);
         return {
           kcal: sum.kcal + values.kcal,
           protein: sum.protein + values.protein,
@@ -484,7 +572,7 @@ export default function Dashboard() {
   if (activeMeal) {
     Object.values(dataForView?.logs ?? {}).forEach((log) => {
       log.meals[activeMeal].forEach((entry) => {
-        if (!foodById.has(entry.foodId) || entry.grams <= 0) return;
+        if (!entry.foodId || !foodById.has(entry.foodId) || entry.grams <= 0) return;
         const stats = frequentFoodCounts.get(entry.foodId) ?? { count: 0, grams: new Map<number, number>() };
         stats.count += 1;
         stats.grams.set(entry.grams, (stats.grams.get(entry.grams) ?? 0) + 1);
@@ -517,6 +605,7 @@ export default function Dashboard() {
     activeMealDefaultItems.length === activeMealData.entries.length &&
     activeMealData.entries.every(
       (entry, index) =>
+        entry.foodId !== undefined &&
         activeMealDefaultItems[index]?.foodId === entry.foodId &&
         activeMealDefaultItems[index]?.grams === entry.grams,
     ),
@@ -525,7 +614,7 @@ export default function Dashboard() {
     activeMealData &&
     activeMealData.entries.length > 0 &&
     activeMealData.entries.every(
-      (entry) => foodById.has(entry.foodId) && Number.isFinite(entry.grams) && entry.grams > 0,
+      (entry) => entry.foodId !== undefined && foodById.has(entry.foodId) && Number.isFinite(entry.grams) && entry.grams > 0,
     ),
   );
   const defaultMealKcal = validDefaultItems.reduce(
@@ -571,6 +660,8 @@ export default function Dashboard() {
     setActiveMeal(mealId);
     setFoodSearch("");
     setShowAllFoods(false);
+    setShowQuickAdd(false);
+    resetQuickDraft();
     setSelectedFood("");
     setGrams("0");
     pushModal("meal", mealId);
@@ -608,6 +699,94 @@ export default function Dashboard() {
   };
   const addFood = (foodId: string, amount: number, mealId = activeMeal) => {
     addFoodItems([{ foodId, grams: amount }], mealId);
+  };
+  const resetQuickDraft = () => {
+    setQuickDraft({ name: "", grams: "0", protein: "0", fat: "0", carbs: "0", kcal: "0" });
+    setQuickKcalManuallyEdited(false);
+    setQuickEditingId(null);
+  };
+  const openQuickAdd = () => {
+    resetQuickDraft();
+    setShowQuickAdd(true);
+  };
+  const editQuickEntry = (entry: FoodEntry) => {
+    if (entry.foodId !== undefined) return;
+    const per100 = (value: number | undefined) =>
+      entry.nutritionBasis === "per100g" || entry.grams <= 0
+        ? value ?? 0
+        : ((value ?? 0) * 100) / entry.grams;
+    const protein = normalizeQuickDraftValue(String(per100(entry.protein)), "protein");
+    const partialDraft: FoodDraft = { protein, fat: "", carbs: "", kcal: "" };
+    const fat = normalizeFoodDraftInput(
+      String(per100(entry.fat)),
+      "fat",
+      foodMacroMaxAllowed(partialDraft, "fat"),
+    );
+    partialDraft.fat = fat;
+    const carbs = normalizeFoodDraftInput(
+      String(per100(entry.carbs)),
+      "carbs",
+      foodMacroMaxAllowed(partialDraft, "carbs"),
+    );
+    setQuickDraft({
+      name: entry.name,
+      grams: String(Math.min(999, entry.grams)),
+      protein,
+      fat: normalizeQuickDraftValue(fat, "fat"),
+      carbs: normalizeQuickDraftValue(carbs, "carbs"),
+      kcal: normalizeQuickDraftValue(String(per100(entry.kcal)), "kcal"),
+    });
+    setQuickKcalManuallyEdited(true);
+    setQuickEditingId(entry.id);
+    setShowQuickAdd(true);
+  };
+  const updateQuickMacro = (field: Exclude<FoodDraftField, "kcal">, rawValue: string) => {
+    setQuickDraft((current) => {
+      const maxAllowed = foodMacroMaxAllowed(current, field);
+      const value = normalizeFoodDraftInput(rawValue, field, maxAllowed);
+      const next = { ...current, [field]: value };
+      if (!quickKcalManuallyEdited) {
+        next.kcal = String(Math.round(
+          (Number(next.protein) || 0) * 4 +
+          (Number(next.fat) || 0) * 9 +
+          (Number(next.carbs) || 0) * 4,
+        ));
+      }
+      return next;
+    });
+  };
+  const submitQuickAdd = () => {
+    if (!activeMeal || !selectedDate || (Number(clampGrams(quickDraft.grams)) || 0) <= 0) return;
+    const entry = {
+      id: quickEditingId ?? makeId(),
+      name: quickDraft.name.trim() || "Quick item",
+      grams: Math.min(999, Number(clampGrams(quickDraft.grams)) || 0),
+      protein: Number(normalizeFoodDraftInput(quickDraft.protein, "protein", QUICK_DRAFT_LIMITS.protein)) || 0,
+      fat: Number(normalizeFoodDraftInput(quickDraft.fat, "fat", QUICK_DRAFT_LIMITS.fat)) || 0,
+      carbs: Number(normalizeFoodDraftInput(quickDraft.carbs, "carbs", QUICK_DRAFT_LIMITS.carbs)) || 0,
+      kcal: Number(normalizeFoodDraftInput(quickDraft.kcal, "kcal", QUICK_DRAFT_LIMITS.kcal)) || 0,
+      nutritionBasis: "per100g" as const,
+      ...(quickEditingId ? {} : {
+        addedAt: new Intl.DateTimeFormat("en-GB", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(new Date()),
+      }),
+    };
+    updateDay((current) => ({
+      ...current,
+      meals: {
+        ...current.meals,
+        [activeMeal]: quickEditingId
+          ? current.meals[activeMeal].map((item) =>
+            item.id === quickEditingId && item.foodId === undefined ? { ...item, ...entry } : item,
+          )
+          : [...current.meals[activeMeal], entry],
+      },
+    }));
+    setShowQuickAdd(false);
+    resetQuickDraft();
   };
   const saveMealDefault = (mealId: MealId, items: DefaultMealItem[]) => {
     if (!items.length || items.some((item) => !foodById.has(item.foodId) || item.grams <= 0)) return;
@@ -648,6 +827,20 @@ export default function Dashboard() {
 
   const updateSetting = (key: keyof TrackerData["settings"], value: number) => {
     updateData((current) => ({ ...current, settings: { ...current.settings, [key]: value } }));
+  };
+  const toggleTheme = () => {
+    const nextTheme: ThemePreference = theme === "dark" ? "light" : "dark";
+    applyDocumentTheme(nextTheme);
+    setTheme(nextTheme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? `Could not save your theme preference: ${error.message}`
+          : "Could not save your theme preference.",
+      );
+    }
   };
 
   const setWater = (value: number) => {
@@ -830,6 +1023,15 @@ export default function Dashboard() {
     return String(num);
   }
 
+  const quickPreviewGrams = Number(clampGrams(quickDraft.grams)) || 0;
+  const quickPreviewFactor = quickPreviewGrams / 100;
+  const quickPreview = {
+    kcal: Math.round((Number(quickDraft.kcal) || 0) * quickPreviewFactor),
+    protein: Math.round((Number(quickDraft.protein) || 0) * quickPreviewFactor),
+    fat: Math.round((Number(quickDraft.fat) || 0) * quickPreviewFactor),
+    carbs: Math.round((Number(quickDraft.carbs) || 0) * quickPreviewFactor),
+  };
+
   const clampWeightInput = (raw: string): number | undefined => {
     if (raw === "") return undefined;
     const normalized = normalizeDecimalInput(raw);
@@ -843,7 +1045,7 @@ export default function Dashboard() {
   if (!ready) {
     return (
       <main className="min-h-svh overflow-x-clip bg-background pt-[max(0px,env(safe-area-inset-top))] pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))]">
-        <div className="flex min-h-[70svh] flex-col items-center justify-center gap-3 text-muted"><span className="grid size-[29px] shrink-0 place-items-center rounded-[9px] border border-divider bg-raised font-serif text-[20px] italic text-text">f</span><span>Opening your journal…</span></div>
+        <div className="flex min-h-[70svh] flex-col items-center justify-center gap-3 text-muted"><span className="text-text"><LogoIcon /></span><span>Opening your journal…</span></div>
       </main>
     );
   }
@@ -852,9 +1054,9 @@ export default function Dashboard() {
     return (
       <main className="min-h-svh overflow-x-clip bg-background pt-[max(0px,env(safe-area-inset-top))] pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))]">
         <div className="mx-auto w-full max-w-[760px] px-6 pb-[calc(112px+env(safe-area-inset-bottom))] max-[600px]:px-4 max-[380px]:px-3">
-          <div className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]"><a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#"><span className="grid size-[29px] shrink-0 place-items-center rounded-[9px] border border-divider bg-raised font-serif text-[20px] italic text-text">f</span><span>form<span className="font-normal text-[#b6b6bf]">daily</span></span></a></div>
-          <div className="my-4 rounded-xl border px-[15px] py-[13px] text-[15px] border-[rgba(213,147,147,0.24)] bg-[rgba(213,147,147,0.07)] text-[#e2b4b4]" role="alert">{storageError || "Your saved data could not be opened."}</div>
-          <button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-[#34343b] px-4 text-[14px] font-medium text-text transition-colors hover:bg-[#414149] disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={() => { const today = localDateKey(new Date()); setData(createSeedData(today)); setSelectedDate(today); setStorageError(""); }}>Restore sample data</button>
+          <div className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]"><a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#"><span className="shrink-0"><LogoIcon /></span><span>form<span className="font-normal text-muted">daily</span></span></a></div>
+          <div className="my-4 rounded-xl border border-error/25 bg-error/10 px-[15px] py-[13px] text-[15px] text-error" role="alert">{storageError || "Your saved data could not be opened."}</div>
+          <button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-raised px-4 text-[14px] font-medium text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={() => { const today = localDateKey(new Date()); setData(createSeedData(today)); setSelectedDate(today); setStorageError(""); }}>Restore sample data</button>
         </div>
       </main>
     );
@@ -897,18 +1099,27 @@ export default function Dashboard() {
       <div className="mx-auto w-full max-w-[760px] px-6 pb-[calc(112px+env(safe-area-inset-bottom))] max-[600px]:px-4 max-[380px]:px-3">
         <header className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]">
           <a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#" aria-label="Food Track home">
-            <span className="grid size-[29px] shrink-0 place-items-center rounded-[9px] border border-divider bg-raised font-serif text-[20px] italic text-text">f</span>
-            <span>Чук<span className="">ченс</span></span>
+            <span className="shrink-0"><LogoIcon /></span>
+            <span>Чук<span className="text-muted">ченс</span></span>
           </a>
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-2 text-[13px] text-muted"><span className="size-1.5 rounded-full bg-[#a7b49c]" /> On this device</span>
-            <button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text size-10" type="button" onClick={() => { setSettingsMessage(""); pushModal("settings"); }} aria-label="Open settings">
+            <span className="inline-flex items-center gap-2 text-[13px] text-muted"><span className="size-1.5 rounded-full bg-deficit" /> On this device</span>
+            <button
+              className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            >
+              <Icon name={theme === "dark" ? "sun" : "moon"} />
+            </button>
+            <button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text" type="button" onClick={() => { setSettingsMessage(""); pushModal("settings"); }} aria-label="Open settings">
               <Icon name="settings" />
             </button>
           </div>
         </header>
 
-        {storageError && <div className="my-4 rounded-xl border px-[15px] py-[13px] text-[15px] border-[rgba(213,147,147,0.24)] bg-[rgba(213,147,147,0.07)] text-[#e2b4b4]" role="alert">{storageError}</div>}
+        {storageError && <div className="my-4 rounded-xl border border-error/25 bg-error/10 px-[15px] py-[13px] text-[15px] text-error" role="alert">{storageError}</div>}
 
         <section
           className="mt-5 rounded-[17px] border border-divider bg-surface p-[17px] max-[600px]:mt-[15px] max-[600px]:px-[11px] max-[600px]:pt-[14px] max-[600px]:pb-[10px]"
@@ -1001,7 +1212,7 @@ export default function Dashboard() {
                     </p>
                     <span
                       title="Intake minus expenditure"
-                      className={`rounded-full bg-white/5 px-3 py-0.5 text-[13px] font-medium tabular-nums ${balance < 0 ? "text-deficit" : balance > 0 ? "text-surplus" : "text-muted"
+                      className={`rounded-full bg-raised px-3 py-0.5 text-[13px] font-medium tabular-nums ${balance < 0 ? "text-deficit" : balance > 0 ? "text-surplus" : "text-muted"
                         }`}
                     >
                       {balance > 0 ? "+" : balance < 0 ? "−" : ""}
@@ -1095,7 +1306,7 @@ export default function Dashboard() {
               <div><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.5px] text-text">Meals</h2></div>
               <div className="flex items-center gap-2">
                 <button
-                  className="inline-flex min-h-9 items-center justify-center rounded-[11px] border border-divider bg-transparent px-3 text-[13px] font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text"
+                  className="inline-flex min-h-9 items-center justify-center rounded-[11px] border border-divider bg-transparent px-3 text-[13px] font-medium text-muted transition-colors hover:bg-raised hover:text-text"
                   type="button"
                   aria-label={mealLayout === "list" ? "Switch to row layout" : "Switch to list layout"}
                   aria-pressed={mealLayout === "carousel"}
@@ -1121,7 +1332,7 @@ export default function Dashboard() {
                     </div>
                     <div className="mt-3 min-w-0 text-[13px] text-muted flex flex-col gap-2">
                       {meal.entries.length ? (
-                        meal.entries.map((entry) => <MealEntryChip key={entry.id} name={formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name })} addedAt={entry.addedAt} />)
+                        meal.entries.map((entry) => <MealEntryChip key={entry.id} name={entry.foodId ? formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name }) : entry.name} addedAt={entry.addedAt} />)
                       ) : (
                         <span className="meal-card-preview-empty">No foods yet</span>
                       )}
@@ -1157,7 +1368,7 @@ export default function Dashboard() {
                 </label>
                 <input
                   id="daily-expenditure"
-                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
+                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
                   type="number"
                   inputMode="numeric"
                   min="0"
@@ -1204,8 +1415,8 @@ export default function Dashboard() {
                         }))
                       }
                       className={`inline-flex h-11 items-center justify-center rounded-[11px] border px-3 text-sm font-semibold tabular-nums transition-colors ${stepMl === 250
-                        ? "border-[#A1FF4A]/50 bg-active/50 text-white/80 hover:brightness-105"
-                        : "border-transparent bg-[#34343b] text-text hover:bg-[#414149]"
+                        ? "border-active/50 bg-active text-ink hover:brightness-105"
+                        : "border-transparent bg-raised text-text hover:bg-track"
                         }`}
                     >
                       +{stepMl}
@@ -1226,7 +1437,7 @@ export default function Dashboard() {
                     </label>
                     <input
                       id="custom-water"
-                      className="h-11 w-full min-w-0 rounded-[11px] border border-divider bg-raised px-3 text-base tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
+                      className="h-11 w-full min-w-0 rounded-[11px] border border-divider bg-raised px-3 text-base tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
                       type="number"
                       inputMode="numeric"
                       min="0"
@@ -1240,7 +1451,7 @@ export default function Dashboard() {
                       }}
                     />
                     <button
-                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-[11px] border border-divider bg-raised px-3.5 text-sm font-medium text-text transition-colors hover:bg-[#323238] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-11 shrink-0 items-center justify-center rounded-[11px] border border-divider bg-raised px-3.5 text-sm font-medium text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40"
                       type="submit"
                       disabled={waterInput === ""}
                     >
@@ -1273,7 +1484,7 @@ export default function Dashboard() {
                 </label>
                 <input
                   id="morning-weight"
-                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-[#777782]"
+                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
                   type="number"
                   inputMode="decimal"
                   min="0"
@@ -1316,7 +1527,7 @@ export default function Dashboard() {
             </div>
 
             <div className="grid grid-cols-2 overflow-hidden rounded-[17px] border border-divider bg-surface">
-              <div className="col-span-2 flex items-start justify-between gap-4 border-b border-divider bg-white/[0.02] px-4 py-4">
+              <div className="col-span-2 flex items-start justify-between gap-4 border-b border-divider bg-surface px-4 py-4">
                 <div className="min-w-0">
                   <span className="block text-xs font-medium tracking-[0.8px] text-muted uppercase">
                     7-day net balance
@@ -1343,7 +1554,7 @@ export default function Dashboard() {
                     ? "border-deficit/25 bg-deficit/10 text-deficit"
                     : currentStats.net > 0
                       ? "border-surplus/25 bg-surplus/10 text-surplus"
-                      : "border-divider bg-white/5 text-muted"
+                      : "border-divider bg-raised text-muted"
                     }`}
                 >
                   {currentStats.net < 0 ? "In deficit" : currentStats.net > 0 ? "In surplus" : "Balanced"}
@@ -1385,7 +1596,7 @@ export default function Dashboard() {
               <div className="col-span-2 flex items-center justify-between gap-3 px-4 py-3.5">
                 <span className="text-xs text-muted">Weight vs previous 7 days</span>
                 <strong
-                  className={`text-[18px] font-semibold tabular-nums lining-nums ${weightChange !== null && weightChange < 0 ? "text-[#c9d5bd]" : "text-text"
+                  className={`text-[18px] font-semibold tabular-nums lining-nums ${weightChange !== null && weightChange < 0 ? "text-deficit" : "text-text"
                     }`}
                 >
                   {weightChange === null
@@ -1405,11 +1616,11 @@ export default function Dashboard() {
                 <h3 className="m-0 text-base font-semibold text-text">Daily totals</h3>
                 <div className="flex items-center gap-3 text-xs text-muted">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block size-2 rounded-full bg-[#aeb9ca]" />
+                    <span className="inline-block size-2 rounded-full bg-chart-in" />
                     In
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block size-2 rounded-full bg-[#666671]" />
+                    <span className="inline-block size-2 rounded-full bg-chart-out" />
                     Out
                   </span>
                 </div>
@@ -1427,7 +1638,7 @@ export default function Dashboard() {
                   return (
                     <div
                       key={key}
-                      className={`grid grid-cols-[minmax(68px,0.75fr)_minmax(0,2fr)_auto] items-center gap-3 px-2 py-3 transition-colors ${isSelectedDay ? "bg-white/[0.04] rounded-b-lg" : ""
+                      className={`grid grid-cols-[minmax(68px,0.75fr)_minmax(0,2fr)_auto] items-center gap-3 px-2 py-3 transition-colors ${isSelectedDay ? "bg-raised rounded-b-lg" : ""
                         }`}
                     >
                       <div className="flex min-w-0 flex-col gap-0.5">
@@ -1449,13 +1660,13 @@ export default function Dashboard() {
                               aria-label={`${round(nutrition.kcal)} calories intake and ${round(expenditure)} calories expenditure`}
                             >
                               <span
-                                className="block h-[5px] min-w-[4px] rounded-full bg-[#aeb9ca] transition-[width] duration-200"
+                                className="block h-[5px] min-w-[4px] rounded-full bg-chart-in transition-[width] duration-200"
                                 style={{
                                   width: `${Math.max(4, (nutrition.kcal / maxDailyCalories) * 100)}%`,
                                 }}
                               />
                               <span
-                                className="block h-[5px] min-w-[4px] rounded-full bg-[#666671] transition-[width] duration-200"
+                                className="block h-[5px] min-w-[4px] rounded-full bg-chart-out transition-[width] duration-200"
                                 style={{
                                   width: `${Math.max(4, (expenditure / maxDailyCalories) * 100)}%`,
                                 }}
@@ -1493,7 +1704,7 @@ export default function Dashboard() {
       </div>
 
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 flex justify-center gap-1.5 border-t border-divider bg-[rgba(28,28,31,0.96)] px-4 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] backdrop-blur-xl"
+        className="fixed inset-x-0 bottom-0 z-30 flex justify-center gap-1.5 border-t border-divider bg-surface/95 px-4 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] backdrop-blur-xl"
         aria-label="Main tabs"
       >
         {([
@@ -1509,7 +1720,7 @@ export default function Dashboard() {
               aria-pressed={isActive}
               onClick={() => setActiveTab(tab.id)}
               className={`flex min-h-[54px] w-full max-w-[140px] flex-col items-center justify-center gap-1 rounded-xl border border-transparent text-[12px] font-medium transition-colors ${isActive
-                ? "bg-active/50 text-white/80"
+                ? "bg-active text-ink"
                 : "bg-transparent text-muted hover:text-text"
                 }`}
             >
@@ -1545,7 +1756,7 @@ export default function Dashboard() {
                 type="button"
                 aria-label="Close meal"
                 onClick={closeModal}
-                className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-surface text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text"
+                className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-surface text-muted transition-colors hover:bg-raised hover:text-text"
               >
                 <Icon name="close" />
               </button>
@@ -1608,42 +1819,187 @@ export default function Dashboard() {
             </div>
 
             <section className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface p-3.5" aria-label="Add food to meal">
-              <label className="sr-only" htmlFor="meal-food-search">
-                Search saved foods
-              </label>
-              <input
-                id="meal-food-search"
-                type="search"
-                placeholder="Search food..."
-                value={foodSearch}
-                onChange={(event) => {
-                  setFoodSearch(event.currentTarget.value);
-                  setShowAllFoods(false);
-                  setSelectedFood("");
-                }}
-                className="min-h-11 w-full rounded-xl border border-divider bg-raised px-3.5 text-[15px] text-text outline-none placeholder:text-muted focus:border-[#777782]"
-              />
+              <div className="flex min-w-0 gap-2">
+                <label className="sr-only" htmlFor="meal-food-search">
+                  Search saved foods
+                </label>
+                <input
+                  id="meal-food-search"
+                  type="search"
+                  placeholder="Search food..."
+                  value={foodSearch}
+                  onChange={(event) => {
+                    setFoodSearch(event.currentTarget.value);
+                    setShowAllFoods(false);
+                    setSelectedFood("");
+                  }}
+                  className="min-h-11 min-w-0 flex-1 rounded-xl border border-divider bg-raised px-3.5 text-[15px] text-text outline-none placeholder:text-muted focus:border-focus"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showQuickAdd) {
+                      setShowQuickAdd(false);
+                      resetQuickDraft();
+                    } else {
+                      openQuickAdd();
+                    }
+                  }}
+                  aria-expanded={showQuickAdd}
+                  className="min-h-11 shrink-0 rounded-xl border border-active/40 bg-active/10 px-3 text-sm font-semibold text-accent-text transition-colors hover:bg-active/20"
+                >
+                  Quick add
+                </button>
+              </div>
+
+              {showQuickAdd && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitQuickAdd();
+                  }}
+                  className="grid gap-3 rounded-xl border border-[#A1FF4A]/30 bg-raised p-3"
+                  aria-label={quickEditingId ? "Edit quick-added item" : "Quick add food"}
+                >
+                  <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+                    Name <span className="sr-only">optional</span>
+                    <input
+                      type="text"
+                      value={quickDraft.name}
+                      placeholder="Quick item"
+                      onChange={(event) => {
+                        const name = event.currentTarget.value;
+                        setQuickDraft((current) => ({ ...current, name }));
+                      }}
+                      className="min-h-10 w-full rounded-lg border border-divider bg-surface px-3 text-sm text-text outline-none placeholder:text-muted focus:border-focus"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([
+                      { field: "protein", label: "Protein", unit: "g / 100 g" },
+                      { field: "fat", label: "Fat", unit: "g / 100 g" },
+                      { field: "carbs", label: "Carbs", unit: "g / 100 g" },
+                      { field: "kcal", label: "Calories", unit: "kcal / 100 g" },
+                    ] as const).map(({ field, label, unit }) => (
+                      <label key={field} className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+                        <span className="inline-flex items-center gap-1.5">
+                          {field !== "kcal" && (
+                            <span
+                              className={`size-1.5 rounded-full ${field === "protein" ? "bg-protein" : field === "fat" ? "bg-fat" : "bg-carbs"}`}
+                            />
+                          )}
+                          {label} ({unit})
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={quickDraft[field]}
+                          onChange={(event) => {
+                            if (field === "kcal") {
+                              const kcal = normalizeFoodDraftInput(event.currentTarget.value, "kcal", QUICK_DRAFT_LIMITS.kcal);
+                              setQuickKcalManuallyEdited(true);
+                              setQuickDraft((current) => ({ ...current, kcal }));
+                            } else {
+                              updateQuickMacro(field, event.currentTarget.value);
+                            }
+                          }}
+                          onBlur={() => setQuickDraft((current) => ({
+                            ...current,
+                            [field]: normalizeQuickDraftValue(current[field], field),
+                          }))}
+                          className="min-h-10 w-full rounded-lg border border-divider bg-surface px-3 text-sm tabular-nums text-text outline-none focus:border-focus"
+                        />
+                      </label>
+                    ))}
+                    <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted">
+                      Weight (g)
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={quickDraft.grams}
+                        onChange={(event) => {
+                          const grams = clampGrams(event.currentTarget.value);
+                          setQuickDraft((current) => ({ ...current, grams }));
+                        }}
+                        onBlur={() => setQuickDraft((current) => ({
+                          ...current,
+                          grams: normalizeIntegerInput(clampGrams(current.grams)) || "0",
+                        }))}
+                        className="min-h-10 w-full rounded-lg border border-divider bg-surface px-3 text-sm tabular-nums text-text outline-none focus:border-focus"
+                      />
+                    </label>
+                  </div>
+                  <div
+                    className="rounded-xl border border-divider bg-raised px-3.5 py-2.5"
+                    aria-live="polite"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs tabular-nums text-muted">
+                        Portion <span className="ml-1">{quickPreviewGrams} g</span>
+                      </span>
+                      <strong className="text-sm font-semibold tabular-nums text-text">
+                        {quickPreview.kcal} kcal
+                      </strong>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-4 text-xs tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-protein" />
+                        P {quickPreview.protein} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-fat" />
+                        F {quickPreview.fat} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-carbs" />
+                        C {quickPreview.carbs} g
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={quickPreviewGrams <= 0}
+                      className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg bg-active px-3 text-sm font-semibold text-ink transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {quickEditingId ? "Update item" : `Add to ${activeMealData.name}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickAdd(false);
+                        resetQuickDraft();
+                      }}
+                      className="min-h-10 rounded-lg border border-divider bg-surface px-3 text-sm font-medium text-muted transition-colors hover:text-text"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {foodSearch.trim() === "" && frequentFoods.length > 0 && (
                 <div className="flex min-w-0 flex-col gap-1.5">
                   <p className="m-0 px-1 pt-1 text-[11px] font-semibold tracking-[0.8px] text-muted uppercase">
                     Frequent
                   </p>
-                  <div className="flex min-w-0 flex-wrap gap-2">
+                  <div className="grid min-w-0 grid-cols-2 gap-1.5">
                     {frequentFoods.map(({ food, grams: commonGrams }) => (
                       <div
                         key={`frequent-${food.id}`}
-                        className="flex max-w-full items-center rounded-full border border-divider bg-raised"
+                        className="flex min-w-0 items-center justify-between rounded-xl border border-divider bg-raised"
                       >
                         <button
                           type="button"
                           onClick={() => addFood(food.id, commonGrams)}
-                          className="flex min-w-0 items-center gap-1.5 rounded-l-full py-1.5 pl-3 pr-1 text-left"
+                          className="flex min-w-0 flex-1 items-center justify-between gap-1.5 py-2 pl-2.5 pr-1 text-left"
                         >
-                          <span className="max-w-[130px] truncate text-sm font-medium text-text">
+                          <span className="truncate text-xs font-medium text-text">
                             {formatFoodLabel(food)}
                           </span>
-                          <span className="shrink-0 text-xs tabular-nums text-muted">{commonGrams}g</span>
+                          <span className="shrink-0 text-[11px] tabular-nums text-muted">
+                            {commonGrams}g
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -1652,9 +2008,9 @@ export default function Dashboard() {
                             setSelectedFood(food.id);
                             setGrams("0");
                           }}
-                          className="mr-1 inline-grid size-6 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-text"
+                          className="mr-1 inline-grid size-6 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-text"
                         >
-                          <Icon name="edit" size={13} />
+                          <Icon name="edit" size={12} />
                         </button>
                       </div>
                     ))}
@@ -1668,7 +2024,7 @@ export default function Dashboard() {
                   aria-expanded={showAllFoods}
                   aria-controls="meal-all-foods"
                   onClick={() => setShowAllFoods((current) => !current)}
-                  className="flex min-h-9 items-center justify-between rounded-lg border border-divider bg-raised px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-[#2f2f36]"
+                  className="flex min-h-9 items-center justify-between rounded-lg border border-divider bg-raised px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-track"
                 >
                   <span>All foods ({filteredFoods.length})</span>
                   <span className="text-xs text-muted">{showAllFoods ? "Hide" : "Show all"}</span>
@@ -1689,8 +2045,8 @@ export default function Dashboard() {
                         <div
                           key={food.id}
                           className={`flex w-full min-w-0 items-center gap-2 rounded-xl border p-1 transition-colors ${isPicked
-                            ? "border-active/60 bg-[#2d2d35] text-text ring-1 ring-[#A1FF4A]/40"
-                            : "border-transparent bg-raised text-text hover:bg-[#2f2f36]"
+                            ? "border-active/60 bg-active/10 text-text ring-1 ring-active/40"
+                            : "border-transparent bg-raised text-text hover:bg-track"
                             }`}
                         >
                           <button
@@ -1710,7 +2066,7 @@ export default function Dashboard() {
                             type="button"
                             aria-label={`Edit ${formatFoodLabel(food)}`}
                             onClick={() => openEditFood(food)}
-                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#b5b5bf] transition-colors hover:text-text"
+                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-muted transition-colors hover:text-text"
                           >
                             <Icon name="edit" size={16} />
                           </button>
@@ -1718,7 +2074,7 @@ export default function Dashboard() {
                             type="button"
                             aria-label={`Delete ${formatFoodLabel(food)} from library`}
                             onClick={() => deleteFood(food)}
-                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-[#c79898] transition-colors hover:bg-[rgba(190,100,100,0.12)]"
+                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-error/20 bg-surface text-error transition-colors hover:bg-error/10"
                           >
                             <Icon name="trash" size={16} />
                           </button>
@@ -1753,7 +2109,7 @@ export default function Dashboard() {
                           const normalized = normalizeIntegerInput(clampGrams(event.currentTarget.value));
                           setGrams(normalized || "0");
                         }}
-                        className="h-10 w-16 rounded-lg border border-divider bg-surface px-2.5 text-center text-base font-semibold tabular-nums text-text outline-none focus:border-[#777782]"
+                        className="h-10 w-16 rounded-lg border border-divider bg-surface px-2.5 text-center text-base font-semibold tabular-nums text-text outline-none focus:border-focus"
                       />
                     </label>
                   </div>
@@ -1769,16 +2125,40 @@ export default function Dashboard() {
                         key={stepBtn.label}
                         type="button"
                         onClick={() => setGrams((prev) => String(stepBtn.next(Number(prev) || 0)))}
-                        className="h-9 rounded-lg border border-divider bg-surface text-xs font-semibold tabular-nums text-text transition-colors hover:bg-[#323238]"
+                        className="h-9 rounded-lg border border-divider bg-surface text-xs font-semibold tabular-nums text-text transition-colors hover:bg-track"
                       >
                         {stepBtn.label}
                       </button>
                     ))}
                   </div>
 
-                  <p className="m-0 text-xs tabular-nums text-muted" aria-live="polite">
-                    {gramsAmount} g · {round(selectedFoodNutrition.kcal)} kcal · P {round(selectedFoodNutrition.protein)} · F {round(selectedFoodNutrition.fat)} · C {round(selectedFoodNutrition.carbs)}
-                  </p>
+                  <div
+                    className="rounded-xl border border-divider bg-surface px-3.5 py-2.5"
+                    aria-live="polite"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs tabular-nums text-muted">
+                        Portion <span className="ml-1">{gramsAmount} g</span>
+                      </span>
+                      <strong className="text-sm font-semibold tabular-nums text-text">
+                        {round(selectedFoodNutrition.kcal)} kcal
+                      </strong>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-4 text-xs tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-protein" />
+                        P {round(selectedFoodNutrition.protein)} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-fat" />
+                        F {round(selectedFoodNutrition.fat)} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-carbs" />
+                        C {round(selectedFoodNutrition.carbs)} g
+                      </span>
+                    </div>
+                  </div>
 
                   <button
                     type="button"
@@ -1798,7 +2178,7 @@ export default function Dashboard() {
                 <div className="flex items-center gap-2">
                   {activeMealData.entries.length > 0 && (
                     currentMealMatchesDefault ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#A1FF4A]" aria-label="Current items match saved default">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-accent-text" aria-label="Current items match saved default">
                         <span aria-hidden="true">●</span> Default saved
                       </span>
                     ) : (
@@ -1807,7 +2187,9 @@ export default function Dashboard() {
                         disabled={!canSaveCurrentMealDefault}
                         onClick={() => saveMealDefault(
                           activeMealData.id,
-                          activeMealData.entries.map(({ foodId, grams }) => ({ foodId, grams })),
+                          activeMealData.entries.flatMap((entry) =>
+                            entry.foodId ? [{ foodId: entry.foodId, grams: entry.grams }] : [],
+                          ),
                         )}
                         className="min-h-8 rounded-lg border border-divider bg-transparent px-2.5 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed"
                       >
@@ -1849,66 +2231,131 @@ export default function Dashboard() {
               ) : (
                 <div className="grid gap-1.5">
                   {activeMealData.entries.map((entry) => {
-                    const nutrition = calculateFood(foodById.get(entry.foodId), entry.grams);
-                    const foodLabel = formatFoodLabel(foodById.get(entry.foodId) ?? { name: entry.name });
+                    const nutrition = calculateEntryNutrition(foodById, entry);
+                    const savedFood = entry.foodId ? foodById.get(entry.foodId) : undefined;
+                    const foodLabel = savedFood ? formatFoodLabel(savedFood) : entry.name;
                     return (
                       <div
                         key={entry.id}
-                        className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl border border-divider bg-surface px-3 py-2"
+                        className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-divider bg-surface px-3 py-2"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-[15px] font-medium text-text">{foodLabel}</div>
-                          <div className="mt-0.5 text-xs tabular-nums text-muted">
-                            {numberFormat.format(round(nutrition.kcal))} kcal · P {round(nutrition.protein)} · F {round(nutrition.fat)} · C {round(nutrition.carbs)}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xs tabular-nums text-muted">
+                            <span className="font-medium text-text/90">
+                              {numberFormat.format(round(nutrition.kcal))} kcal
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="size-1.5 rounded-full bg-protein" />
+                              P {round(nutrition.protein)}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="size-1.5 rounded-full bg-fat" />
+                              F {round(nutrition.fat)}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="size-1.5 rounded-full bg-carbs" />
+                              C {round(nutrition.carbs)}
+                            </span>
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <label className="sr-only" htmlFor={`meal-grams-${entry.id}`}>
-                            {foodLabel} grams
-                          </label>
-                          <input
-                            id={`meal-grams-${entry.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min="0"
-                            step="1"
-                            value={entry.grams}
-                            onChange={(event) => {
-                              const value = normalizeIntegerInput(event.target.value);
-                              event.target.value = value;
-                              updateDay((current) => ({
-                                ...current,
-                                meals: {
-                                  ...current.meals,
-                                  [activeMealData.id]: current.meals[activeMealData.id].map((item) =>
-                                    item.id === entry.id
-                                      ? { ...item, grams: value === "" ? 0 : Math.max(0, Number(value)) }
-                                      : item,
-                                  ),
-                                },
-                              }));
-                            }}
-                            className="h-9 w-14 rounded-lg border border-divider bg-raised px-1.5 text-center text-sm font-medium tabular-nums text-text outline-none focus:border-[#777782]"
-                          />
-                          <span className="text-xs text-muted">g</span>
-                          <button
-                            type="button"
-                            aria-label={`Delete ${foodLabel}`}
-                            onClick={() =>
-                              updateDay((current) => ({
-                                ...current,
-                                meals: {
-                                  ...current.meals,
-                                  [activeMealData.id]: current.meals[activeMealData.id].filter(
-                                    (item) => item.id !== entry.id,
-                                  ),
-                                },
-                              }))
-                            }
-                            className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-transparent text-[#c79898] transition-colors hover:bg-[rgba(190,100,100,0.12)]"
-                          >
-                            <Icon name="trash" size={16} />
-                          </button>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="flex w-[86px] shrink-0 items-center gap-1.5">
+                            <label className="sr-only" htmlFor={`meal-grams-${entry.id}`}>
+                              {foodLabel} grams
+                            </label>
+                            <input
+                              id={`meal-grams-${entry.id}`}
+                              type="number"
+                              inputMode="numeric"
+                              min="0"
+                              max={entry.foodId === undefined ? 999 : undefined}
+                              step="1"
+                              value={entry.grams}
+                              onChange={(event) => {
+                                const value = normalizeIntegerInput(event.target.value);
+                                const gramsValue = value === "" ? 0 : Math.max(0, Number(value));
+                                const nextGrams = entry.foodId === undefined
+                                  ? Math.min(999, gramsValue)
+                                  : gramsValue;
+                                event.target.value = String(nextGrams);
+                                updateDay((current) => ({
+                                  ...current,
+                                  meals: {
+                                    ...current.meals,
+                                    [activeMealData.id]: current.meals[activeMealData.id].map((item) => {
+                                      if (item.id !== entry.id) return item;
+                                      if (item.foodId === undefined && item.nutritionBasis === undefined) {
+                                        const per100 = (value: number) =>
+                                          item.grams > 0 ? (value * 100) / item.grams : value;
+                                        return {
+                                          ...item,
+                                          grams: nextGrams,
+                                          protein: per100(item.protein),
+                                          fat: per100(item.fat),
+                                          carbs: per100(item.carbs),
+                                          kcal: per100(item.kcal),
+                                          nutritionBasis: "per100g",
+                                        };
+                                      }
+                                      return { ...item, grams: nextGrams };
+                                    }),
+                                  },
+                                }));
+                              }}
+                              className="h-9 w-16 rounded-lg border border-divider bg-raised px-1.5 text-center text-sm font-medium tabular-nums text-text outline-none focus:border-focus"
+                            />
+                            <span className="w-4 text-xs tabular-nums text-muted">g</span>
+                          </div>
+                          {entry.foodId === undefined ? (
+                            <div className="flex flex-col gap-1">
+                              <button
+                                type="button"
+                                aria-label={`Edit ${foodLabel}`}
+                                onClick={() => editQuickEntry(entry)}
+                                className="inline-grid size-7 shrink-0 place-items-center rounded-lg border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text"
+                              >
+                                <Icon name="edit" size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${foodLabel}`}
+                                onClick={() =>
+                                  updateDay((current) => ({
+                                    ...current,
+                                    meals: {
+                                      ...current.meals,
+                                      [activeMealData.id]: current.meals[activeMealData.id].filter(
+                                        (item) => item.id !== entry.id,
+                                      ),
+                                    },
+                                  }))
+                                }
+                                className="inline-grid size-7 shrink-0 place-items-center rounded-lg border border-error/20 bg-transparent text-error transition-colors hover:bg-error/10"
+                              >
+                                <Icon name="trash" size={14} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${foodLabel}`}
+                              onClick={() =>
+                                updateDay((current) => ({
+                                  ...current,
+                                  meals: {
+                                    ...current.meals,
+                                    [activeMealData.id]: current.meals[activeMealData.id].filter(
+                                      (item) => item.id !== entry.id,
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="inline-grid size-7 shrink-0 self-center place-items-center rounded-lg border border-error/20 bg-transparent text-error transition-colors hover:bg-error/10"
+                            >
+                              <Icon name="trash" size={14} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1955,7 +2402,7 @@ export default function Dashboard() {
                 </h2>
               </div>
               <button
-                className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text"
+                className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text"
                 type="button"
                 aria-label="Close dialog"
                 onClick={closeModal}
@@ -2014,10 +2461,10 @@ export default function Dashboard() {
                 closeModal();
               }}
             >
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">
                 Food name
                 <input
-                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782]"
+                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus"
                   name="name"
                   required
                   placeholder="e.g. Greek yogurt"
@@ -2025,10 +2472,10 @@ export default function Dashboard() {
                 />
               </label>
 
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">
                 Brand (optional)
                 <input
-                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782]"
+                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus"
                   name="brand"
                   placeholder="e.g. Valio or Epica"
                   defaultValue={editingFood?.brand ?? ""}
@@ -2046,12 +2493,15 @@ export default function Dashboard() {
                   { fieldName: "carbs", label: "Carbs (g)" },
                 ] as const).map(({ fieldName, label }) => (
                   <label
-                    className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]"
+                    className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text"
                     key={fieldName}
                   >
-                    {label}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={`size-1.5 rounded-full ${fieldName === "protein" ? "bg-protein" : fieldName === "fat" ? "bg-fat" : "bg-carbs"}`} />
+                      {label}
+                    </span>
                     <input
-                      className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
+                      className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums"
                       name={fieldName}
                       type="text"
                       inputMode="decimal"
@@ -2079,7 +2529,7 @@ export default function Dashboard() {
                 ))}
               </div>
 
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">
                 <span>
                   Calories (kcal){" "}
                   <span className="ml-1 text-xs font-normal text-muted">
@@ -2087,7 +2537,7 @@ export default function Dashboard() {
                   </span>
                 </span>
                 <input
-                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums"
+                  className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums"
                   name="kcal"
                   type="text"
                   inputMode="decimal"
@@ -2107,7 +2557,7 @@ export default function Dashboard() {
 
               <div className="mt-2 flex justify-end gap-2">
                 <button
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text"
                   type="button"
                   onClick={closeModal}
                 >
@@ -2128,17 +2578,17 @@ export default function Dashboard() {
       {modal === "settings" && (
         <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
           <section className="my-auto w-full max-w-[560px] rounded-[20px] border border-divider bg-surface p-6 shadow-[0_24px_80px_rgba(0,0,0,0.45)] max-[600px]:rounded-[16px_16px_12px_12px] max-[600px]:p-[18px]" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-            <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-[#b5b5bf] transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={closeModal}><Icon name="close" /></button></div>
+            <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={closeModal}><Icon name="close" /></button></div>
             <div className="grid gap-5">
               <div className="grid gap-3 grid-cols-2 max-[500px]:grid-cols-1">
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Default expenditure <span className="ml-1 text-xs font-normal text-muted">kcal / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.baseExpenditure} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("baseExpenditure", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Daily intake target <span className="ml-1 text-xs font-normal text-muted">kcal</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.intakeTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("intakeTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Protein target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={dataForView.settings.proteinTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("proteinTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Fat target <span className="ml-1 text-xs font-normal text-muted">g / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={fatTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("fatTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
-                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-[#d9d9e0]">Water target <span className="ml-1 text-xs font-normal text-muted">ml / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-[#777782] tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.waterTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("waterTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">Default expenditure <span className="ml-1 text-xs font-normal text-muted">kcal / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.baseExpenditure} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("baseExpenditure", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">Daily intake target <span className="ml-1 text-xs font-normal text-muted">kcal</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.intakeTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("intakeTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text"><span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-protein" />Protein target <span className="ml-1 text-xs font-normal text-muted">g / day</span></span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={dataForView.settings.proteinTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("proteinTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text"><span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-fat" />Fat target <span className="ml-1 text-xs font-normal text-muted">g / day</span></span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums" type="number" inputMode="decimal" min="0" step="0.1" value={fatTarget} onChange={(event) => { const value = normalizeDecimalInput(event.target.value); event.target.value = value; updateSetting("fatTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
+                <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">Water target <span className="ml-1 text-xs font-normal text-muted">ml / day</span><input className="min-h-11 w-full rounded-[10px] border border-divider bg-raised px-3 text-base text-text outline-none placeholder:text-muted focus:border-focus tabular-nums lining-nums" type="number" inputMode="numeric" min="0" step="1" value={dataForView.settings.waterTarget} onChange={(event) => { const value = normalizeIntegerInput(event.target.value); event.target.value = value; updateSetting("waterTarget", value === "" ? 0 : Math.max(0, Number(value))); }} /></label>
               </div>
-              <div className="border-t border-divider pt-4"><p className="mb-1 text-[15px] font-medium text-text">Local data</p><p className="m-0 text-[13px] leading-5 text-muted mb-2">Export or restore a JSON backup.</p><div className="flex flex-wrap gap-2"><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-[#34343b] px-4 text-[14px] font-medium text-text transition-colors hover:bg-[#414149] disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={exportBackup}>Export JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={copyBackup}>Copy JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={importClipboardBackup}>Import clipboard</button><label className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-[#c4c4cc] transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40 relative overflow-hidden">Import file<input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" accept="application/json,.json" onChange={importBackup} /></label></div>{settingsMessage && <p className="mt-3 mb-0 text-sm text-[#c5d5bd]" role="status">{settingsMessage}</p>}</div>
-              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Permanently clear meals, calories, water, weight, workouts, foods and settings.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-[rgba(200,125,125,0.22)] bg-[rgba(200,125,125,0.08)] px-4 text-sm font-medium text-[#d5a5a5] transition-colors hover:bg-[rgba(200,125,125,0.15)]" type="button" onClick={resetData}>Reset</button></div>
+              <div className="border-t border-divider pt-4"><p className="mb-1 text-[15px] font-medium text-text">Local data</p><p className="m-0 text-[13px] leading-5 text-muted mb-2">Export or restore a JSON backup.</p><div className="flex flex-wrap gap-2"><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-raised px-4 text-[14px] font-medium text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={exportBackup}>Export JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={copyBackup}>Copy JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={importClipboardBackup}>Import clipboard</button><label className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40 relative overflow-hidden">Import file<input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" accept="application/json,.json" onChange={importBackup} /></label></div>{settingsMessage && <p className="mt-3 mb-0 text-sm text-deficit" role="status">{settingsMessage}</p>}</div>
+              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Permanently clear meals, calories, water, weight, workouts, foods and settings.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-error/25 bg-error/10 px-4 text-sm font-medium text-error transition-colors hover:bg-error/15" type="button" onClick={resetData}>Reset</button></div>
             </div>
           </section>
         </div>

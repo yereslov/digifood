@@ -9,6 +9,9 @@ export const metadata: Metadata = {
   description: "A simple local food journal for meals, daily expenditure, and trends.",
   applicationName: "formdaily",
   manifest: `${basePath}/manifest.webmanifest`,
+  icons: {
+    icon: { url: `${basePath}/icon.svg`, type: "image/svg+xml" },
+  },
   appleWebApp: {
     capable: true,
     title: "formdaily",
@@ -21,7 +24,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: "#121214",
-  colorScheme: "dark",
+  colorScheme: "light dark",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

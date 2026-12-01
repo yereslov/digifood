@@ -24,13 +24,24 @@ export function formatFoodLabel(food: Pick<Food, "name" | "brand">): string {
   return brand ? `${food.name} (${brand})` : food.name;
 }
 
-export type FoodEntry = {
+type FoodEntryBase = {
   id: string;
-  foodId: string;
   name: string;
   grams: number;
   addedAt?: string;
 };
+
+export type FoodEntry = FoodEntryBase & (
+  | { foodId: string; protein?: never; fat?: never; carbs?: never; kcal?: never }
+  | {
+    foodId?: never;
+    protein: number;
+    fat: number;
+    carbs: number;
+    kcal: number;
+    nutritionBasis?: "per100g";
+  }
+);
 
 export type DefaultMealItem = {
   foodId: string;
@@ -221,7 +232,25 @@ export function isTrackerData(value: unknown): value is TrackerDataInput {
     if (log.steps !== undefined && !isNonNegativeNumber(log.steps)) return false;
     if (log.workouts !== undefined && !Array.isArray(log.workouts)) return false;
     const workouts = log.workouts ?? [];
-    const mealsValid = MEALS.every(({ id }) => Array.isArray(meals[id]) && (meals[id] as unknown[]).every((entry) => isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string" && typeof entry.foodId === "string" && isNonNegativeNumber(entry.grams) && (entry.addedAt === undefined || typeof entry.addedAt === "string")));
+    const mealsValid = MEALS.every(({ id }) =>
+      Array.isArray(meals[id]) &&
+      (meals[id] as unknown[]).every((entry) => {
+        if (
+          !isRecord(entry) ||
+          typeof entry.id !== "string" ||
+          typeof entry.name !== "string" ||
+          !isNonNegativeNumber(entry.grams) ||
+          (entry.addedAt !== undefined && typeof entry.addedAt !== "string")
+        ) return false;
+
+        if (typeof entry.foodId === "string") return entry.nutritionBasis === undefined;
+        if (entry.foodId !== undefined) return false;
+        return (entry.nutritionBasis === undefined || entry.nutritionBasis === "per100g") &&
+          ["kcal", "protein", "fat", "carbs"].every((key) =>
+            isNonNegativeNumber(entry[key]),
+          );
+      }),
+    );
     return mealsValid && workouts.every((workout) => isRecord(workout) && typeof workout.id === "string" && typeof workout.name === "string" && isNonNegativeNumber(workout.calories));
   });
   return foodsValid && settingsValid && defaultMealItemsValid && logsValid;
