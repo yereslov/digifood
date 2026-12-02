@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   createSeedData,
   DefaultMealItem,
@@ -26,6 +26,11 @@ type FoodDraftField = "protein" | "fat" | "carbs" | "kcal";
 type FoodDraft = Record<FoodDraftField, string>;
 type QuickDraft = FoodDraft & { name: string; grams: string; };
 type QuickEntryMode = "per100g" | "directTotal";
+type DashboardNavigation = {
+  tab: MainTab;
+  modal: Modal;
+  meal: MealId | null;
+};
 const FOOD_DRAFT_LIMITS: Record<FoodDraftField, number> = {
   protein: 100,
   fat: 100,
@@ -36,7 +41,8 @@ const QUICK_DRAFT_LIMITS: Record<QuickEntryMode, Record<FoodDraftField, number>>
   per100g: { protein: 100, fat: 100, carbs: 100, kcal: 900 },
   directTotal: { protein: 999, fat: 999, carbs: 999, kcal: 5000 },
 };
-type ModalHistoryState = {
+type DashboardHistoryState = {
+  foodTrackNavigation?: DashboardNavigation;
   foodTrackModal?: {
     modal: Exclude<Modal, null>;
     meal?: MealId;
@@ -54,7 +60,94 @@ const numberFormat = new Intl.NumberFormat("en");
 const makeId = () => crypto.randomUUID();
 const THEME_STORAGE_KEY = "food-track-theme-v1";
 const MAX_GRAMS = 999;
+const MAX_DAILY_EXPENDITURE = 9999;
+const MAX_WEIGHT_KG = 500;
+const LAST_BACKUP_AT_KEY = "formdaily_last_backup_at";
+const BACKUP_REMIND_AT_KEY = "formdaily_backup_remind_at";
+const BACKUP_REMINDER_INTERVAL = 7 * 24 * 60 * 60 * 1000;
+const BACKUP_SNOOZE_INTERVAL = 24 * 60 * 60 * 1000;
 const GRAM_STEPS = [1, 5, 10, 25, 50, 100] as const;
+
+function isMainTab(value: unknown): value is MainTab {
+  return value === "food" || value === "track" || value === "stats";
+}
+
+function isMealId(value: unknown): value is MealId {
+  return MEALS.some((meal) => meal.id === value);
+}
+
+function isNavigation(value: unknown): value is DashboardNavigation {
+  if (!value || typeof value !== "object") return false;
+  const navigation = value as Record<string, unknown>;
+  return isMainTab(navigation.tab) &&
+    (navigation.modal === null ||
+      navigation.modal === "meal" ||
+      navigation.modal === "new-food" ||
+      navigation.modal === "settings") &&
+    (navigation.meal === null || isMealId(navigation.meal));
+}
+
+function readNavigationFromUrl(): DashboardNavigation {
+  const params = new URLSearchParams(window.location.search);
+  const tabParam = params.get("tab");
+  const modalParam = params.get("modal");
+  const mealParam = params.get("meal");
+  const meal = isMealId(mealParam) ? mealParam : null;
+  const modal = modalParam === "meal" && meal
+    ? "meal"
+    : modalParam === "new-food" || modalParam === "settings"
+      ? modalParam
+      : null;
+  return {
+    tab: isMainTab(tabParam) ? tabParam : "food",
+    modal,
+    meal: modal ? meal : null,
+  };
+}
+
+function navigationKey(navigation: DashboardNavigation): string {
+  if (navigation.modal === "settings") return "modal:settings";
+  if (navigation.modal === "new-food") return `modal:new-food:${navigation.meal ?? ""}`;
+  if (navigation.modal === "meal") return `meal:${navigation.meal ?? ""}`;
+  return `tab:${navigation.tab}`;
+}
+
+function navigationUrl(navigation: DashboardNavigation): URL {
+  const url = new URL(window.location.href);
+  if (navigation.tab === "food") url.searchParams.delete("tab");
+  else url.searchParams.set("tab", navigation.tab);
+  if (navigation.modal) url.searchParams.set("modal", navigation.modal);
+  else url.searchParams.delete("modal");
+  if (navigation.meal) url.searchParams.set("meal", navigation.meal);
+  else url.searchParams.delete("meal");
+  return url;
+}
+
+function createNavigationHistoryState(navigation: DashboardNavigation): DashboardHistoryState {
+  const currentState: unknown = window.history.state;
+  const nextState: Record<string, unknown> =
+    currentState && typeof currentState === "object" ? { ...currentState } : {};
+  nextState.foodTrackNavigation = navigation;
+  if (navigation.modal) {
+    nextState.foodTrackModal = {
+      modal: navigation.modal,
+      ...(navigation.meal ? { meal: navigation.meal } : {}),
+    };
+  } else {
+    delete nextState.foodTrackModal;
+  }
+  return nextState;
+}
+
+function setHistoryScrollRestoration(restoration: ScrollRestoration) {
+  window.history.scrollRestoration = restoration;
+}
+
+function parseTimestamp(value: string | null): number | null {
+  if (value === null) return null;
+  const timestamp = Number(value);
+  return Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : null;
+}
 
 function applyDocumentTheme(theme: ThemePreference) {
   document.documentElement.dataset.theme = theme;
@@ -546,6 +639,9 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<MainTab>("food");
   const [modal, setModal] = useState<Modal>(null);
   const [activeMeal, setActiveMeal] = useState<MealId | null>(null);
+  const navigationRef = useRef<DashboardNavigation>({ tab: "food", modal: null, meal: null });
+  const scrollPositionsRef = useRef(new Map<string, number>());
+  const viewScrollRef = useRef<HTMLDivElement>(null);
   const [foodSearch, setFoodSearch] = useState("");
   const [showAllFoods, setShowAllFoods] = useState(false);
   const [selectedFood, setSelectedFood] = useState("");
@@ -563,6 +659,10 @@ export default function Dashboard() {
   const [quickKcalManuallyEdited, setQuickKcalManuallyEdited] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
+  const [lastBackupAt, setLastBackupAt] = useState<number | null>(null);
+  const [backupRemindAt, setBackupRemindAt] = useState<number | null>(null);
+  const [backupReminderNow, setBackupReminderNow] = useState(0);
+  const [backupReminderReady, setBackupReminderReady] = useState(false);
   const [newFoodKcalManuallyEdited, setNewFoodKcalManuallyEdited] = useState(false);
   const [foodDraft, setFoodDraft] = useState<FoodDraft>({
     protein: "0",
@@ -572,40 +672,58 @@ export default function Dashboard() {
   });
   const [editingFoodId, setEditingFoodId] = useState<string | null>(null);
 
-  const pushModal = (nextModal: Exclude<Modal, null>, meal: MealId | null = null) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("modal", nextModal);
-    if (meal) url.searchParams.set("meal", meal);
-    else url.searchParams.delete("meal");
+  const applyNavigation = (navigation: DashboardNavigation) => {
+    navigationRef.current = navigation;
+    setActiveTab(navigation.tab);
+    setModal(navigation.modal);
+    setActiveMeal(navigation.meal);
+  };
 
-    const state = window.history.state as ModalHistoryState | null;
+  const saveCurrentScroll = () => {
+    const navigation = navigationRef.current;
+    const scrollTop = navigation.modal
+      ? viewScrollRef.current?.scrollTop ?? 0
+      : window.scrollY;
+    scrollPositionsRef.current.set(navigationKey(navigation), scrollTop);
+  };
+
+  const pushNavigation = (navigation: DashboardNavigation) => {
+    const currentNavigation = navigationRef.current;
+    if (
+      currentNavigation.tab === navigation.tab &&
+      currentNavigation.modal === navigation.modal &&
+      currentNavigation.meal === navigation.meal
+    ) return;
+    saveCurrentScroll();
     window.history.pushState(
-      {
-        ...(state ?? {}),
-        foodTrackModal: { modal: nextModal, ...(meal ? { meal } : {}) },
-      },
+      createNavigationHistoryState(navigation),
       "",
-      url,
+      navigationUrl(navigation),
     );
+    applyNavigation(navigation);
+  };
 
-    setModal(nextModal);
-    if (meal) setActiveMeal(meal);
+  const replaceNavigation = (navigation: DashboardNavigation) => {
+    window.history.replaceState(
+      createNavigationHistoryState(navigation),
+      "",
+      navigationUrl(navigation),
+    );
+    applyNavigation(navigation);
+  };
+
+  const pushModal = (nextModal: Exclude<Modal, null>, meal: MealId | null = null) => {
+    pushNavigation({ ...navigationRef.current, modal: nextModal, meal });
   };
 
   const closeModal = () => {
     setEditingFoodId(null);
-    const state = window.history.state as ModalHistoryState | null;
-    if (state?.foodTrackModal) {
+    if (navigationRef.current.modal) {
       window.history.back();
       return;
     }
 
-    const url = new URL(window.location.href);
-    url.searchParams.delete("modal");
-    url.searchParams.delete("meal");
-    window.history.replaceState(window.history.state, "", url);
-    setModal(null);
-    setActiveMeal(null);
+    replaceNavigation({ ...navigationRef.current, modal: null, meal: null });
   };
 
   useEffect(() => {
@@ -626,27 +744,88 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    const syncModalFromUrl = () => {
-      const params = new URLSearchParams(window.location.search);
-      const modalParam = params.get("modal");
-      const mealParam = params.get("meal");
-      const meal = mealParam === "breakfast" || mealParam === "lunch" || mealParam === "dinner" || mealParam === "snacks"
-        ? mealParam
-        : null;
+    let savedLastBackupAt: number | null = null;
+    let savedBackupRemindAt: number | null = null;
+    let readError = "";
+    try {
+      savedLastBackupAt = parseTimestamp(window.localStorage.getItem(LAST_BACKUP_AT_KEY));
+      savedBackupRemindAt = parseTimestamp(window.localStorage.getItem(BACKUP_REMIND_AT_KEY));
+    } catch (error) {
+      readError = error instanceof Error
+        ? `Could not read backup reminder settings: ${error.message}`
+        : "Could not read backup reminder settings.";
+    }
+    queueMicrotask(() => {
+      setLastBackupAt(savedLastBackupAt);
+      setBackupRemindAt(savedBackupRemindAt);
+      setBackupReminderNow(Date.now());
+      setBackupReminderReady(true);
+      if (readError) setStorageError(readError);
+    });
+  }, []);
 
-      if (modalParam === "meal" || modalParam === "new-food" || modalParam === "settings") {
-        setModal(modalParam);
-        setActiveMeal(meal);
-      } else {
-        setModal(null);
-        setActiveMeal(null);
-      }
+  useEffect(() => {
+    if (!backupReminderReady) return;
+    const timer = window.setInterval(() => setBackupReminderNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [backupReminderReady]);
+
+  useEffect(() => {
+    const previousScrollRestoration = window.history.scrollRestoration;
+    setHistoryScrollRestoration("manual");
+
+    const currentState = window.history.state as DashboardHistoryState | null;
+    const initialNavigation = isNavigation(currentState?.foodTrackNavigation)
+      ? currentState.foodTrackNavigation
+      : readNavigationFromUrl();
+    if (!isNavigation(currentState?.foodTrackNavigation) && initialNavigation.modal) {
+      const baseNavigation = { ...initialNavigation, modal: null, meal: null };
+      window.history.replaceState(
+        createNavigationHistoryState(baseNavigation),
+        "",
+        navigationUrl(baseNavigation),
+      );
+      window.history.pushState(
+        createNavigationHistoryState(initialNavigation),
+        "",
+        navigationUrl(initialNavigation),
+      );
+    } else {
+      window.history.replaceState(
+        createNavigationHistoryState(initialNavigation),
+        "",
+        navigationUrl(initialNavigation),
+      );
+    }
+    navigationRef.current = initialNavigation;
+    queueMicrotask(() => applyNavigation(initialNavigation));
+
+    const syncNavigationFromHistory = () => {
+      saveCurrentScroll();
+      const state = window.history.state as DashboardHistoryState | null;
+      const navigation = isNavigation(state?.foodTrackNavigation)
+        ? state.foodTrackNavigation
+        : readNavigationFromUrl();
+      applyNavigation(navigation);
     };
 
-    syncModalFromUrl();
-    window.addEventListener("popstate", syncModalFromUrl);
-    return () => window.removeEventListener("popstate", syncModalFromUrl);
+    window.addEventListener("popstate", syncNavigationFromHistory);
+    return () => {
+      window.removeEventListener("popstate", syncNavigationFromHistory);
+      setHistoryScrollRestoration(previousScrollRestoration);
+    };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const navigation = navigationRef.current;
+    const scrollTop = scrollPositionsRef.current.get(navigationKey(navigation)) ?? 0;
+    if (navigation.modal) {
+      if (viewScrollRef.current) viewScrollRef.current.scrollTop = scrollTop;
+    } else {
+      window.scrollTo({ top: scrollTop, behavior: "instant" });
+    }
+  }, [activeTab, activeMeal, modal, ready]);
 
   useEffect(() => {
     if (!modal) return;
@@ -817,6 +996,17 @@ export default function Dashboard() {
   );
   const dailyExpenditure = day.expenditureKcal ?? dataForView?.settings.baseExpenditure ?? 2050;
   const hasDailyExpenditureOverride = day.expenditureKcal !== undefined;
+  const hasLoggedEntries = Object.values(dataForView?.logs ?? {}).some((log) =>
+    log.weightKg !== undefined ||
+    log.expenditureKcal !== undefined ||
+    Object.values(log.meals).some((entries) => entries.length > 0),
+  );
+  const backupIsDue = lastBackupAt === null
+    ? hasLoggedEntries
+    : backupReminderNow - lastBackupAt >= BACKUP_REMINDER_INTERVAL;
+  const backupReminderActive = backupReminderReady &&
+    backupIsDue &&
+    (backupRemindAt === null || backupRemindAt <= backupReminderNow);
   const balance = round(totals.kcal - dailyExpenditure);
   const target = dataForView?.settings.intakeTarget ?? 1950;
   const proteinTarget = dataForView?.settings.proteinTarget ?? 150;
@@ -840,6 +1030,29 @@ export default function Dashboard() {
         ...current.logs,
         [selectedDate]: updater(current.logs[selectedDate] ?? emptyDay()),
       },
+    }));
+  };
+  const adjustDailyExpenditure = (amount: number) => {
+    updateDay((current) => ({
+      ...current,
+      expenditureKcal: Math.min(
+        MAX_DAILY_EXPENDITURE,
+        Math.max(
+          0,
+          (current.expenditureKcal ??
+            dataForView?.settings.baseExpenditure ??
+            2050) + amount,
+        ),
+      ),
+    }));
+  };
+  const adjustWeight = (amount: number) => {
+    updateDay((current) => ({
+      ...current,
+      weightKg: Math.min(
+        MAX_WEIGHT_KG,
+        Math.max(0, Math.round(((current.weightKg ?? 0) + amount) * 10) / 10),
+      ),
     }));
   };
   const openMeal = (mealId: MealId) => {
@@ -1139,16 +1352,76 @@ export default function Dashboard() {
     if (selectedFood === food.id) setSelectedFood("");
   };
 
-  const exportBackup = () => {
-    if (!dataForView) return;
-    const blob = new Blob([JSON.stringify(dataForView, null, 2)], { type: "application/json" });
+  const downloadBackupFile = (blob: Blob, fileName: string) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `food-track-backup-${selectedDate || "data"}.json`;
+    link.download = fileName;
     link.click();
-    URL.revokeObjectURL(url);
-    setSettingsMessage("Backup downloaded.");
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const markBackupComplete = (): string | null => {
+    const timestamp = Date.now();
+    setLastBackupAt(timestamp);
+    setBackupRemindAt(null);
+    setBackupReminderNow(timestamp);
+    try {
+      window.localStorage.setItem(LAST_BACKUP_AT_KEY, String(timestamp));
+      window.localStorage.removeItem(BACKUP_REMIND_AT_KEY);
+      return null;
+    } catch (error) {
+      return error instanceof Error
+        ? `Backup completed, but its reminder could not be saved: ${error.message}`
+        : "Backup completed, but its reminder could not be saved.";
+    }
+  };
+
+  const snoozeBackupReminder = (): string | null => {
+    const remindAt = Date.now() + BACKUP_SNOOZE_INTERVAL;
+    setBackupRemindAt(remindAt);
+    try {
+      window.localStorage.setItem(BACKUP_REMIND_AT_KEY, String(remindAt));
+      return null;
+    } catch (error) {
+      return error instanceof Error
+        ? `Reminder snoozed, but the change could not be saved: ${error.message}`
+        : "Reminder snoozed, but the change could not be saved.";
+    }
+  };
+
+  const exportBackup = () => {
+    if (!dataForView) return;
+    const blob = new Blob([JSON.stringify(dataForView, null, 2)], { type: "application/json" });
+    downloadBackupFile(blob, `food-track-backup-${selectedDate || "data"}.json`);
+    setSettingsMessage(markBackupComplete() ?? "Backup downloaded.");
+  };
+
+  const shareBackup = async () => {
+    if (!dataForView) return;
+    const file = new File(
+      [JSON.stringify(dataForView, null, 2)],
+      `formdaily-backup-${localDateKey(new Date())}.json`,
+      { type: "application/json" },
+    );
+    if (
+      typeof navigator.share === "function" &&
+      navigator.canShare?.({ files: [file] }) === true
+    ) {
+      try {
+        await navigator.share({ files: [file], title: "formdaily backup" });
+        setSettingsMessage(markBackupComplete() ?? "Backup shared.");
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setSettingsMessage(
+          error instanceof Error ? `Could not share backup: ${error.message}` : "Could not share backup.",
+        );
+      }
+      return;
+    }
+
+    downloadBackupFile(file, file.name);
+    setSettingsMessage(markBackupComplete() ?? "Backup downloaded.");
   };
 
   const restoreBackup = (value: unknown) => {
@@ -1218,7 +1491,7 @@ export default function Dashboard() {
     const normalized = normalizeDecimalInput(raw);
     if (normalized === "") return undefined;
     const value = Number(normalized);
-    return Number.isFinite(value) ? Math.max(0, value) : undefined;
+    return Number.isFinite(value) ? Math.min(MAX_WEIGHT_KG, Math.max(0, value)) : undefined;
   };
 
   const roundWeight = (value: number) => Math.round(value * 100) / 100;
@@ -1279,7 +1552,15 @@ export default function Dashboard() {
     <main className="min-h-svh overflow-x-clip bg-background pt-[max(0px,env(safe-area-inset-top))] pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))]">
       <div className="mx-auto w-full max-w-[760px] px-6 pb-[calc(112px+env(safe-area-inset-bottom))] max-[600px]:px-4 max-[380px]:px-3">
         <header className="flex min-h-[68px] items-center justify-between border-b border-divider max-[600px]:min-h-[62px]">
-          <a className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline" href="#" aria-label="Food Track home">
+          <a
+            className="inline-flex items-center gap-2.5 text-[17px] font-semibold tracking-[-0.5px] text-text no-underline"
+            href="#"
+            aria-label="Food Track home"
+            onClick={(event) => {
+              event.preventDefault();
+              pushNavigation({ tab: "food", modal: null, meal: null });
+            }}
+          >
             <span className="shrink-0"><LogoIcon /></span>
             <span>Чук<span className="text-active ">Ченс</span></span>
           </a>
@@ -1294,8 +1575,19 @@ export default function Dashboard() {
             >
               <Icon name={theme === "dark" ? "sun" : "moon"} />
             </button>
-            <button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text" type="button" onClick={() => { setSettingsMessage(""); pushModal("settings"); }} aria-label="Open settings">
+            <button
+              className="relative inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text"
+              type="button"
+              onClick={() => { setSettingsMessage(""); pushModal("settings"); }}
+              aria-label={backupReminderActive ? "Open settings, backup reminder due" : "Open settings"}
+            >
               <Icon name="settings" />
+              {backupReminderActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1 top-1 size-2 rounded-full bg-[#A1FF4A] ring-2 ring-surface"
+                />
+              )}
             </button>
           </div>
         </header>
@@ -1516,32 +1808,53 @@ export default function Dashboard() {
                   <span>Body Weight</span>
                   <span className="text-sm font-normal text-muted">kg</span>
                 </label>
-                <input
-                  id="morning-weight"
-                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="0.01"
-                  value={day.weightKg ?? ""}
-                  placeholder="—"
-                  onChange={(event) => {
-                    const next = clampWeightInput(event.target.value);
-                    event.target.value = next === undefined ? "" : normalizeDecimalInput(String(next));
-                    updateDay((current) => ({
-                      ...current,
-                      weightKg: event.target.value === "" ? undefined : next,
-                    }));
-                  }}
-                  onBlur={(event) => {
-                    if (event.target.value === "") return;
-                    const parsed = clampWeightInput(event.target.value);
-                    updateDay((current) => ({
-                      ...current,
-                      weightKg: parsed === undefined ? undefined : roundWeight(parsed),
-                    }));
-                  }}
-                />
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease body weight by 0.1 kg"
+                    disabled={(day.weightKg ?? 0) <= 0}
+                    onClick={() => adjustWeight(-0.1)}
+                    className="inline-flex h-12 w-[68px] shrink-0 items-center justify-center rounded-[11px] border border-divider bg-raised text-sm font-semibold tabular-nums text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    -0.1
+                  </button>
+                  <input
+                    id="morning-weight"
+                    className="h-12 min-w-0 flex-1 rounded-[11px] border border-divider bg-raised px-2 text-center text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    max={MAX_WEIGHT_KG}
+                    step="0.01"
+                    value={day.weightKg ?? ""}
+                    placeholder="—"
+                    onChange={(event) => {
+                      const next = clampWeightInput(event.target.value);
+                      event.target.value = next === undefined ? "" : normalizeDecimalInput(String(next));
+                      updateDay((current) => ({
+                        ...current,
+                        weightKg: event.target.value === "" ? undefined : next,
+                      }));
+                    }}
+                    onBlur={(event) => {
+                      if (event.target.value === "") return;
+                      const parsed = clampWeightInput(event.target.value);
+                      updateDay((current) => ({
+                        ...current,
+                        weightKg: parsed === undefined ? undefined : roundWeight(parsed),
+                      }));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase body weight by 0.1 kg"
+                    disabled={(day.weightKg ?? 0) >= MAX_WEIGHT_KG}
+                    onClick={() => adjustWeight(0.1)}
+                    className="inline-flex h-12 w-[68px] shrink-0 items-center justify-center rounded-[11px] border border-[#A1FF4A] bg-[#A1FF4A] text-sm font-semibold tabular-nums text-[#17200E] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    +0.1
+                  </button>
+                </div>
               </article>
 
               <article className="min-w-0 rounded-[17px] border border-divider bg-surface p-[18px]">
@@ -1567,23 +1880,47 @@ export default function Dashboard() {
                     Reset
                   </button>
                 </div>
-                <input
-                  id="daily-expenditure"
-                  className="mt-3 h-12 w-full rounded-[11px] border border-divider bg-raised px-3.5 text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  step="1"
-                  value={dailyExpenditure}
-                  onChange={(event) => {
-                    const value = normalizeIntegerInput(event.target.value);
-                    event.target.value = value;
-                    updateDay((current) => ({
-                      ...current,
-                      expenditureKcal: value === "" ? 0 : Math.max(0, Number(value)),
-                    }));
-                  }}
-                />
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease expenditure by 100 kcal"
+                    disabled={dailyExpenditure <= 0}
+                    onClick={() => adjustDailyExpenditure(-100)}
+                    className="inline-flex h-12 w-[68px] shrink-0 items-center justify-center rounded-[11px] border border-divider bg-raised text-sm font-semibold tabular-nums text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    -100
+                  </button>
+                  <input
+                    id="daily-expenditure"
+                    className="h-12 min-w-0 flex-1 rounded-[11px] border border-divider bg-raised px-2 text-center text-[18px] font-medium tabular-nums lining-nums text-text outline-none placeholder:text-muted focus:border-focus"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max={MAX_DAILY_EXPENDITURE}
+                    step="1"
+                    value={dailyExpenditure}
+                    onChange={(event) => {
+                      const value = normalizeIntegerInput(event.target.value);
+                      const expenditure = value === ""
+                        ? 0
+                        : Math.min(MAX_DAILY_EXPENDITURE, Number(value));
+                      event.target.value = value === "" ? "" : String(expenditure);
+                      updateDay((current) => ({
+                        ...current,
+                        expenditureKcal: expenditure,
+                      }));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase expenditure by 100 kcal"
+                    disabled={dailyExpenditure >= MAX_DAILY_EXPENDITURE}
+                    onClick={() => adjustDailyExpenditure(100)}
+                    className="inline-flex h-12 w-[68px] shrink-0 items-center justify-center rounded-[11px] border border-[#A1FF4A] bg-[#A1FF4A] text-sm font-semibold tabular-nums text-[#17200E] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    +100
+                  </button>
+                </div>
                 <p className="mt-2 mb-0 text-xs tabular-nums text-muted">
                   Default: {numberFormat.format(dataForView?.settings.baseExpenditure ?? 2050)} kcal
                 </p>
@@ -1797,7 +2134,9 @@ export default function Dashboard() {
               type="button"
               key={tab.id}
               aria-pressed={isActive}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() =>
+                pushNavigation({ tab: tab.id, modal: null, meal: null })
+              }
               className={`flex min-h-[54px] w-full max-w-[140px] flex-col items-center justify-center gap-1 rounded-xl border border-transparent text-[12px] font-medium transition-colors ${isActive
                 ? "bg-active text-ink"
                 : "bg-transparent text-muted hover:text-text"
@@ -1811,7 +2150,7 @@ export default function Dashboard() {
       </nav>
 
       {(modal === "meal" || (modal === "new-food" && activeMealData)) && activeMealData && (
-        <div className={`fixed inset-0 z-40 bg-background px-4 pt-[max(16px,env(safe-area-inset-top))] pb-[max(104px,env(safe-area-inset-bottom))] ${modal === "new-food" ? "overflow-hidden" : "overflow-y-auto"}`}>
+        <div ref={viewScrollRef} className={`fixed inset-0 z-40 bg-background px-4 pt-[max(16px,env(safe-area-inset-top))] pb-[max(104px,env(safe-area-inset-bottom))] ${modal === "new-food" ? "overflow-hidden" : "overflow-y-auto"}`}>
           <section
             className="mx-auto flex w-full max-w-[680px] flex-col gap-4"
             role="dialog"
@@ -2522,9 +2861,37 @@ export default function Dashboard() {
       )}
 
       {modal === "settings" && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
+        <div ref={viewScrollRef} className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/65 p-4 backdrop-blur-[3px] min-[700px]:items-center max-[600px]:p-[10px]" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
           <section className="my-auto w-full max-w-[560px] rounded-[20px] border border-divider bg-surface p-6 shadow-[0_24px_80px_rgba(0,0,0,0.45)] max-[600px]:rounded-[16px_16px_12px_12px] max-[600px]:p-[18px]" role="dialog" aria-modal="true" aria-labelledby="settings-title">
             <div className="mb-5 flex items-center justify-between gap-4"><div><p className="m-0 text-xs font-semibold tracking-[1.25px] text-muted">PREFERENCES</p><h2 className="mt-1 mb-0 text-[23px] font-semibold tracking-[-0.4px] text-text" id="settings-title">Settings & backup</h2></div><button className="inline-grid size-10 shrink-0 place-items-center rounded-[11px] border border-divider bg-transparent text-muted transition-colors hover:bg-raised hover:text-text" type="button" aria-label="Close dialog" onClick={closeModal}><Icon name="close" /></button></div>
+            {backupReminderActive && (
+              <div className="mb-5 rounded-xl border border-[#A1FF4A]/30 bg-[#A1FF4A]/5 p-4">
+                <p className="m-0 text-sm font-semibold text-text">Keep your data safe</p>
+                <p className="mt-1 mb-3 text-[13px] leading-5 text-muted">
+                  Save a copy of your food and activity log.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-[#A1FF4A]/50 bg-active px-4 text-sm font-semibold text-ink transition-colors hover:brightness-105"
+                    type="button"
+                    onClick={shareBackup}
+                  >
+                    Share backup
+                  </button>
+                  <button
+                    className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-divider bg-transparent px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text"
+                    type="button"
+                    onClick={() =>
+                      setSettingsMessage(
+                        snoozeBackupReminder() ?? "Reminder snoozed for 24 hours.",
+                      )
+                    }
+                  >
+                    Remind tomorrow
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="grid gap-5">
               <div className="grid gap-3 grid-cols-2 max-[500px]:grid-cols-1">
                 <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-text">
