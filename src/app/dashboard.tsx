@@ -136,6 +136,122 @@ const normalizeQuickDraftValue = (
 };
 const round = (value: number) => Math.round(value);
 
+type NutritionTotals = {
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+};
+
+const DAILY_PROGRESS_METRICS: {
+  key: keyof NutritionTotals;
+  name: string;
+  unit: "kcal" | "g";
+  colorClass: string;
+}[] = [
+  { key: "kcal", name: "Calories", unit: "kcal", colorClass: "bg-active" },
+  { key: "protein", name: "Protein", unit: "g", colorClass: "bg-protein" },
+  { key: "fat", name: "Fat", unit: "g", colorClass: "bg-fat" },
+  { key: "carbs", name: "Carbs", unit: "g", colorClass: "bg-carbs" },
+];
+
+function DailyProgressBars({
+  totals,
+  targets,
+  mealTotals,
+}: {
+  totals: NutritionTotals;
+  targets: NutritionTotals;
+  mealTotals?: NutritionTotals;
+}) {
+  const mealCaloriesPercent = targets.kcal > 0
+    ? Math.round((mealTotals?.kcal ?? 0) / targets.kcal * 100)
+    : 0;
+
+  return (
+    <div className="flex flex-col gap-3" aria-label="Daily progress">
+      {mealTotals && (
+        <p className="m-0 text-xs leading-relaxed text-muted tabular-nums">
+          This meal: {numberFormat.format(round(mealTotals.kcal))} kcal ({mealCaloriesPercent}%) · P{" "}
+          {round(mealTotals.protein)}g · F {round(mealTotals.fat)}g · C {round(mealTotals.carbs)}g
+        </p>
+      )}
+      {DAILY_PROGRESS_METRICS.map((metric) => {
+        const total = totals[metric.key];
+        const target = targets[metric.key];
+        const currentMealTotal = mealTotals?.[metric.key] ?? 0;
+        const hasTarget = target > 0;
+        const isOverTarget = hasTarget && total > target;
+        const totalPercent = hasTarget ? Math.max(0, total / target * 100) : 0;
+        const otherMealsPercent = hasTarget
+          ? Math.min(100, Math.max(0, (total - currentMealTotal) / target * 100))
+          : 0;
+        const currentMealPercent = hasTarget
+          ? Math.min(100 - otherMealsPercent, Math.max(0, currentMealTotal / target * 100))
+          : 0;
+        const overflowPercent = isOverTarget
+          ? Math.min((totalPercent - 100), 100)
+          : 0;
+
+        return (
+          <div className="flex min-w-0 flex-col gap-1.5" key={metric.key}>
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-muted">{metric.name}</span>
+              <strong className={`font-semibold tabular-nums ${isOverTarget ? "text-[#FB7185]" : "text-text"}`}>
+                {numberFormat.format(round(total))}{" "}
+                <span className={`font-normal ${isOverTarget ? "text-[#FB7185]" : "text-muted"}`}>
+                  / {numberFormat.format(target)} {metric.unit}
+                </span>
+              </strong>
+            </div>
+            <div
+              className="relative h-2.5 w-full overflow-hidden rounded-full bg-track"
+              role="progressbar"
+              aria-label={`${metric.name} ${round(total)} of ${target} ${metric.unit}`}
+              aria-valuemin={0}
+              aria-valuemax={target}
+              aria-valuenow={hasTarget ? Math.min(Math.max(0, total), target) : 0}
+            >
+              {isOverTarget && (
+                <span className={`absolute inset-0 ${metric.colorClass} opacity-30`} />
+              )}
+              {mealTotals ? (
+                <>
+                  {otherMealsPercent > 0 && (
+                    <span
+                      className={`absolute inset-y-0 left-0 ${metric.colorClass} opacity-35 transition-[width] duration-200`}
+                      style={{ width: `${otherMealsPercent}%` }}
+                    />
+                  )}
+                  {currentMealPercent > 0 && (
+                    <span
+                      className={`absolute inset-y-0 ${metric.colorClass} opacity-100 transition-[left,width] duration-200`}
+                      style={{ left: `${otherMealsPercent}%`, width: `${currentMealPercent}%` }}
+                    />
+                  )}
+                </>
+              ) : (
+                !isOverTarget && (
+                  <span
+                    className={`absolute inset-y-0 left-0 ${metric.colorClass} opacity-100 transition-[width] duration-200`}
+                    style={{ width: `${Math.min(totalPercent, 100)}%` }}
+                  />
+                )
+              )}
+              {isOverTarget && (
+                <span
+                  className="absolute inset-y-0 left-0 z-10 bg-[#FB7185] transition-[width] duration-200"
+                  style={{ width: `${overflowPercent}%` }}
+                />
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function calculateFood(food: Food | undefined, grams: number) {
   if (!food) return { kcal: 0, protein: 0, fat: 0, carbs: 0 };
   const factor = grams / 100;
@@ -704,9 +820,14 @@ export default function Dashboard() {
   const balance = round(totals.kcal - dailyExpenditure);
   const target = dataForView?.settings.intakeTarget ?? 1950;
   const proteinTarget = dataForView?.settings.proteinTarget ?? 150;
-  const caloriesPercent = Math.min(100, (totals.kcal / Math.max(target, 1)) * 100);
   const fatTarget = dataForView?.settings.fatTarget ?? round((target * 0.3) / 9);
   const carbsTarget = round(Math.max(0, (target - proteinTarget * 4 - fatTarget * 9) / 4));
+  const dailyTargets = {
+    kcal: target,
+    protein: proteinTarget,
+    fat: fatTarget,
+    carbs: carbsTarget,
+  };
 
   const updateData = (updater: (current: TrackerData) => TrackerData) => {
     setData((current) => (current ? updater(current) : current));
@@ -1307,13 +1428,6 @@ export default function Dashboard() {
                       </strong>
                     </div>
                   </div>
-
-                  <div className="mt-4 h-1.5 overflow-hidden rounded-lg bg-track">
-                    <span
-                      className="block h-full rounded-[inherit] bg-active transition-[width] duration-200"
-                      style={{ width: `${caloriesPercent}%` }}
-                    />
-                  </div>
                 </div>
 
                 <div
@@ -1321,44 +1435,7 @@ export default function Dashboard() {
                   className="h-full min-h-[120px] w-px bg-divider max-[600px]:h-px max-[600px]:min-h-0 max-[600px]:w-full"
                 />
 
-                <div className="flex flex-col gap-3.5" aria-label="Daily macronutrients">
-                  {[
-                    { name: "Protein", value: totals.protein, goal: proteinTarget, color: "protein" },
-                    { name: "Fat", value: totals.fat, goal: fatTarget, color: "fat" },
-                    { name: "Carbs", value: totals.carbs, goal: carbsTarget, color: "carbs" },
-                  ].map((macro) => {
-                    const percent = Math.min(100, (macro.value / Math.max(macro.goal, 1)) * 100);
-                    return (
-                      <div className="flex min-w-0 flex-col gap-1.5" key={macro.name}>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="inline-flex items-center gap-2 text-sm text-muted">
-                            {macro.name}
-                          </div>
-                          <strong className="text-sm font-semibold tabular-nums text-text">
-                            {round(macro.value)}{" "}
-                            <span className="font-normal text-muted">
-                              / {numberFormat.format(macro.goal)} g
-                            </span>
-                          </strong>
-                        </div>
-                        <div
-                          className="relative h-2.5 w-full overflow-hidden rounded-full bg-track max-[600px]:h-2"
-                          aria-label={`${macro.name} ${round(macro.value)} of ${macro.goal} grams`}
-                        >
-                          <span
-                            className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-200 ${macro.color === "protein"
-                              ? "bg-protein"
-                              : macro.color === "fat"
-                                ? "bg-fat"
-                                : "bg-carbs"
-                              }`}
-                            style={{ width: `${percent}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <DailyProgressBars totals={totals} targets={dailyTargets} />
               </div>
             </section>
 
@@ -1765,59 +1842,12 @@ export default function Dashboard() {
             </header>
 
             <div className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface px-4 py-3.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <strong className="text-[24px] font-semibold tabular-nums tracking-[-0.4px] text-text">
-                  {numberFormat.format(round(activeMealData.totals.kcal))}{" "}
-                  <span className="text-sm font-normal text-muted">kcal</span>
-                </strong>
-                <span className="text-xs text-muted">{activeMealData.entries.length} items</span>
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-muted">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-protein" />
-                  P <strong className="font-semibold tabular-nums text-text">{round(activeMealData.totals.protein)} g</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-fat" />
-                  F <strong className="font-semibold tabular-nums text-text">{round(activeMealData.totals.fat)} g</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-carbs" />
-                  C <strong className="font-semibold tabular-nums text-text">{round(activeMealData.totals.carbs)} g</strong>
-                </span>
-              </div>
-              <div className="grid gap-2" aria-label="Meal macros compared with daily targets">
-                {[
-                  { name: "Protein", value: activeMealData.totals.protein, goal: proteinTarget, color: "#38BDF8" },
-                  { name: "Fat", value: activeMealData.totals.fat, goal: fatTarget, color: "#FBBF24" },
-                  { name: "Carbs", value: activeMealData.totals.carbs, goal: carbsTarget, color: "#34D399" },
-                ].map((macro) => {
-                  const percent = Math.min(100, (macro.value / Math.max(macro.goal, 1)) * 100);
-                  return (
-                    <div className="flex min-w-0 flex-col gap-1" key={macro.name}>
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-muted">{macro.name}</span>
-                        <strong className="font-semibold tabular-nums text-text">
-                          {round(macro.value)} <span className="font-normal text-muted">/ {numberFormat.format(macro.goal)} g</span>
-                        </strong>
-                      </div>
-                      <div
-                        className="relative h-1.5 w-full overflow-hidden rounded-full bg-track"
-                        role="progressbar"
-                        aria-label={`${macro.name} ${round(macro.value)} of ${macro.goal} grams`}
-                        aria-valuemin={0}
-                        aria-valuemax={macro.goal}
-                        aria-valuenow={Math.min(macro.value, macro.goal)}
-                      >
-                        <span
-                          className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200"
-                          style={{ width: `${percent}%`, backgroundColor: macro.color }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <span className="self-end text-xs text-muted">{activeMealData.entries.length} items</span>
+              <DailyProgressBars
+                totals={totals}
+                targets={dailyTargets}
+                mealTotals={activeMealData.totals}
+              />
             </div>
 
             <section className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface p-3.5" aria-label="Add food to meal">
