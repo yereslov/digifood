@@ -11,4 +11,4 @@ npm run dev
 
 For a production build, run `npm run build`. Next.js writes the static site to `out/`, ready to host on any static web server. The app includes a web manifest and a service worker for installability and offline access after the first visit.
 
-The first visit seeds the journal with example foods and a few days of sample entries. Use **Settings & backup → Reset data** to restore that sample journal.
+The first visit seeds the journal with example foods and a few days of sample entries. **Settings & backup → Reset** clears logged meals, expenditure, and weight while keeping saved foods, meal defaults, and settings. The app retains the data snapshot from before the first reset and offers a restore action in Settings.

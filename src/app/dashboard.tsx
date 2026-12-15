@@ -12,7 +12,6 @@ import {
   MealId,
   MEALS,
   normalizeTrackerData,
-  createEmptyData,
   localDateKey,
   offsetDateKey,
   STORAGE_KEY,
@@ -64,6 +63,7 @@ const MAX_DAILY_EXPENDITURE = 9999;
 const MAX_WEIGHT_KG = 500;
 const LAST_BACKUP_AT_KEY = "formdaily_last_backup_at";
 const BACKUP_REMIND_AT_KEY = "formdaily_backup_remind_at";
+const RESET_RECOVERY_STORAGE_KEY = "food-track-reset-recovery-v1";
 const BACKUP_REMINDER_INTERVAL = 7 * 24 * 60 * 60 * 1000;
 const BACKUP_SNOOZE_INTERVAL = 24 * 60 * 60 * 1000;
 const GRAM_STEPS = [1, 5, 10, 25, 50, 100] as const;
@@ -406,27 +406,36 @@ function GramSelector({
   label,
   onChange,
 }: {
-  grams: number;
+  grams: string;
   label: string;
-  onChange: (grams: number) => void;
+  onChange: (grams: string) => void;
 }) {
-  const displayedGrams = Math.min(MAX_GRAMS, Math.max(0, grams));
+  const parsedGrams = /^\d+$/.test(grams) ? Number(grams) : 0;
+  const displayedGrams = Math.min(MAX_GRAMS, Math.max(0, parsedGrams));
 
   return (
     <div className="grid gap-2" role="group" aria-label={`${label} portion weight controls`}>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm font-medium text-text">Portion weight</span>
+        <label htmlFor="selected-food-grams" className="text-sm font-medium text-text">Portion weight</label>
         <div className="flex items-center gap-2">
-          <output
-            aria-label={`${label} portion: ${displayedGrams} grams`}
-            className="min-w-[4rem] rounded-lg border border-divider bg-raised px-2.5 py-2 text-center font-mono text-base font-semibold tabular-nums text-text"
-          >
-            {displayedGrams} g
-          </output>
+          <input
+            id="selected-food-grams"
+            aria-label={`${label} portion weight in grams`}
+            className="h-10 w-24 rounded-lg border border-divider bg-raised px-2 text-center font-mono text-base font-semibold tabular-nums text-text outline-none focus:border-focus"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={grams}
+            onChange={(event) => {
+              const digits = event.currentTarget.value.replace(/\D/g, "");
+              onChange(digits === "" ? "" : String(Math.min(MAX_GRAMS, Number(digits))));
+            }}
+          />
+          <span className="text-sm text-muted">g</span>
           <button
             type="button"
             disabled={displayedGrams === 0}
-            onClick={() => onChange(0)}
+            onClick={() => onChange("0")}
             className="min-h-10 rounded-lg border border-divider bg-transparent px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text"
           >
             Reset
@@ -439,7 +448,7 @@ function GramSelector({
             key={step}
             type="button"
             aria-label={`Add ${step} grams to ${label}`}
-            onClick={() => onChange(Math.min(MAX_GRAMS, displayedGrams + step))}
+            onClick={() => onChange(String(Math.min(MAX_GRAMS, displayedGrams + step)))}
             className="min-h-10 rounded-lg border border-divider bg-raised text-sm font-semibold tabular-nums text-text transition-colors hover:bg-track"
           >
             +{step}
@@ -659,6 +668,7 @@ export default function Dashboard() {
   const [quickKcalManuallyEdited, setQuickKcalManuallyEdited] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState("");
   const [storageError, setStorageError] = useState("");
+  const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(null);
   const [backupRemindAt, setBackupRemindAt] = useState<number | null>(null);
   const [backupReminderNow, setBackupReminderNow] = useState(0);
@@ -677,6 +687,10 @@ export default function Dashboard() {
     setActiveTab(navigation.tab);
     setModal(navigation.modal);
     setActiveMeal(navigation.meal);
+    if (navigation.modal !== "meal") {
+      setSelectedFood("");
+      setGrams("0");
+    }
   };
 
   const saveCurrentScroll = () => {
@@ -844,17 +858,20 @@ export default function Dashboard() {
   useEffect(() => {
     let loadedData: TrackerData | null = null;
     let loadError = "";
+    let hasRecoverySnapshot = false;
     const today = localDateKey(new Date());
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       const parsed: unknown = saved === null ? createSeedData(today) : JSON.parse(saved);
       loadedData = normalizeTrackerData(parsed);
       if (!loadedData) throw new Error("Saved data is not a valid Food Track backup.");
+      hasRecoverySnapshot = window.localStorage.getItem(RESET_RECOVERY_STORAGE_KEY) !== null;
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Could not read saved data.";
     }
     queueMicrotask(() => {
       if (loadedData) setData(loadedData);
+      setRecoveryAvailable(hasRecoverySnapshot);
       if (loadError) setStorageError(loadError);
       setSelectedDate(today);
       setReady(true);
@@ -906,6 +923,9 @@ export default function Dashboard() {
   const parsedGrams = /^\d+$/.test(grams) ? Number(grams) : 0;
   const gramsAmount = Number.isFinite(parsedGrams) ? parsedGrams : 0;
   const selectedFoodNutrition = calculateFood(foodById.get(selectedFood), gramsAmount);
+  const selectedFoodPreview = selectedFood && gramsAmount > 0
+    ? selectedFoodNutrition
+    : null;
   const meals = MEALS.map((meal) => {
     const entries = day.meals[meal.id];
     const totals = entries.reduce(
@@ -920,6 +940,12 @@ export default function Dashboard() {
       },
       { kcal: 0, protein: 0, fat: 0, carbs: 0 },
     );
+    if (meal.id === activeMeal && selectedFoodPreview) {
+      totals.kcal += selectedFoodPreview.kcal;
+      totals.protein += selectedFoodPreview.protein;
+      totals.fat += selectedFoodPreview.fat;
+      totals.carbs += selectedFoodPreview.carbs;
+    }
     return { ...meal, entries, totals };
   });
   const activeMealData = activeMeal ? meals.find((meal) => meal.id === activeMeal) ?? null : null;
@@ -1098,6 +1124,18 @@ export default function Dashboard() {
   };
   const addFood = (foodId: string, amount: number, mealId = activeMeal) => {
     addFoodItems([{ foodId, grams: amount }], mealId);
+  };
+  const removeMealEntry = (mealId: MealId, entryId: string) => {
+    updateDay((current) => ({
+      ...current,
+      meals: {
+        ...current.meals,
+        [mealId]: current.meals[mealId].filter((entry) => entry.id !== entryId),
+      },
+    }));
+    setSelectedFood("");
+    setGrams("0");
+    closeModal();
   };
   const resetQuickDraft = () => {
     setQuickDraft({ name: "", grams: "0", protein: "0", fat: "0", carbs: "0", kcal: "0" });
@@ -1431,6 +1469,25 @@ export default function Dashboard() {
     setSettingsMessage("Backup restored.");
   };
 
+  const restoreResetRecovery = () => {
+    try {
+      const saved = window.localStorage.getItem(RESET_RECOVERY_STORAGE_KEY);
+      if (saved === null) {
+        setRecoveryAvailable(false);
+        setSettingsMessage("No reset recovery snapshot is available.");
+        return;
+      }
+      const normalized = normalizeTrackerData(JSON.parse(saved) as unknown);
+      if (!normalized) throw new Error("The reset recovery snapshot is not valid.");
+      setData(normalized);
+      setSettingsMessage("Reset recovery snapshot restored.");
+    } catch (error) {
+      setSettingsMessage(error instanceof Error
+        ? `Could not restore the reset recovery snapshot: ${error.message}`
+        : "Could not restore the reset recovery snapshot.");
+    }
+  };
+
   const importBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -1463,11 +1520,26 @@ export default function Dashboard() {
   };
 
   const resetData = () => {
-    if (!window.confirm("Delete all Food Track data on this device: meals, calories, weight, foods and settings? This cannot be undone.")) return;
-    setData(createEmptyData());
+    if (!dataForView) return;
+    if (!window.confirm("Clear all logged meals, daily expenditure and weight? Saved foods, defaults and settings will be kept. The previous recovery snapshot will remain available.")) return;
+    try {
+      if (window.localStorage.getItem(RESET_RECOVERY_STORAGE_KEY) === null) {
+        window.localStorage.setItem(RESET_RECOVERY_STORAGE_KEY, JSON.stringify(dataForView));
+      }
+      setRecoveryAvailable(true);
+    } catch (error) {
+      setSettingsMessage(error instanceof Error
+        ? `Reset canceled because a recovery snapshot could not be saved: ${error.message}`
+        : "Reset canceled because a recovery snapshot could not be saved.");
+      return;
+    }
+    setData((current) => current ? { ...current, logs: {} } : current);
     setSelectedDate(todayKey);
-    setStorageError("");
-    setSettingsMessage("All data cleared.");
+    setSelectedFood("");
+    setGrams("0");
+    setShowQuickAdd(false);
+    resetQuickDraft();
+    setSettingsMessage("Daily logs cleared. Saved foods, defaults and settings were kept.");
   };
 
   function clampGrams(raw: string): string {
@@ -2180,7 +2252,7 @@ export default function Dashboard() {
               </button>
             </header>
 
-            <div className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface px-4 py-3.5">
+            <div className="sticky top-[max(8px,env(safe-area-inset-top))] z-30 flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface px-4 py-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
               <span className="self-end text-xs text-muted">{activeMealData.entries.length} items</span>
               <DailyProgressBars
                 totals={totals}
@@ -2190,6 +2262,84 @@ export default function Dashboard() {
             </div>
 
             <section className="flex flex-col gap-2.5 rounded-[16px] border border-divider bg-surface p-3.5" aria-label="Add food to meal">
+              {selectedFood && (
+                <div className="flex flex-col gap-3 rounded-xl border border-[#A1FF4A]/35 bg-raised p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="m-0 text-[11px] font-semibold tracking-[0.8px] text-accent-text uppercase">Live preview</p>
+                      <p className="mt-1 mb-0 truncate text-sm font-medium text-text">
+                        {formatFoodLabel(foodById.get(selectedFood) ?? { name: "Selected food" })}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Cancel food preview"
+                      onClick={() => {
+                        setSelectedFood("");
+                        setGrams("0");
+                      }}
+                      className="inline-grid size-9 shrink-0 place-items-center rounded-lg border border-divider bg-surface text-muted transition-colors hover:text-text"
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  </div>
+                  <GramSelector
+                    grams={grams}
+                    label="selected food"
+                    onChange={setGrams}
+                  />
+
+                  <div
+                    className="rounded-xl border border-divider bg-surface px-3.5 py-2.5"
+                    aria-live="polite"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs tabular-nums text-muted">
+                        Portion <span className="ml-1">{gramsAmount} g</span>
+                      </span>
+                      <strong className="text-sm font-semibold tabular-nums text-text">
+                        {round(selectedFoodNutrition.kcal)} kcal
+                      </strong>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-4 text-xs tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-protein" />
+                        P {round(selectedFoodNutrition.protein)} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-fat" />
+                        F {round(selectedFoodNutrition.fat)} g
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-muted">
+                        <span className="size-2 rounded-full bg-carbs" />
+                        C {round(selectedFoodNutrition.carbs)} g
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => addFood(selectedFood, gramsAmount)}
+                      disabled={gramsAmount <= 0}
+                      className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-active px-4 text-sm font-semibold text-ink transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Add {gramsAmount > 0 ? `${gramsAmount} g` : ""} to {activeMealData.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFood("");
+                        setGrams("0");
+                      }}
+                      className="min-h-11 rounded-xl border border-divider bg-surface px-4 text-sm font-medium text-muted transition-colors hover:text-text"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex min-w-0 gap-2">
                 <label className="sr-only" htmlFor="meal-food-search">
                   Search saved foods
@@ -2482,52 +2632,6 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {selectedFood && (
-                <div className="mt-1 flex flex-col gap-3 rounded-xl border border-divider bg-raised p-3">
-                  <GramSelector
-                    grams={gramsAmount}
-                    label="selected food"
-                    onChange={(value) => setGrams(String(value))}
-                  />
-
-                  <div
-                    className="rounded-xl border border-divider bg-surface px-3.5 py-2.5"
-                    aria-live="polite"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs tabular-nums text-muted">
-                        Portion <span className="ml-1">{gramsAmount} g</span>
-                      </span>
-                      <strong className="text-sm font-semibold tabular-nums text-text">
-                        {round(selectedFoodNutrition.kcal)} kcal
-                      </strong>
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-4 text-xs tabular-nums">
-                      <span className="inline-flex items-center gap-1.5 text-muted">
-                        <span className="size-2 rounded-full bg-protein" />
-                        P {round(selectedFoodNutrition.protein)} g
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-muted">
-                        <span className="size-2 rounded-full bg-fat" />
-                        F {round(selectedFoodNutrition.fat)} g
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-muted">
-                        <span className="size-2 rounded-full bg-carbs" />
-                        C {round(selectedFoodNutrition.carbs)} g
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => addFood(selectedFood, gramsAmount)}
-                    disabled={gramsAmount <= 0}
-                    className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-active px-4 text-sm font-semibold text-ink transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Add {gramsAmount > 0 ? `${gramsAmount} g` : ""} to {activeMealData.name}
-                  </button>
-                </div>
-              )}
             </section>
 
             <section className="flex flex-col gap-2" aria-label={`${activeMealData.name} logged foods`}>
@@ -2626,17 +2730,7 @@ export default function Dashboard() {
                           <button
                             type="button"
                             aria-label={`Delete ${foodLabel}`}
-                            onClick={() =>
-                              updateDay((current) => ({
-                                ...current,
-                                meals: {
-                                  ...current.meals,
-                                  [activeMealData.id]: current.meals[activeMealData.id].filter(
-                                    (item) => item.id !== entry.id,
-                                  ),
-                                },
-                              }))
-                            }
+                            onClick={() => removeMealEntry(activeMealData.id, entry.id)}
                             className="inline-grid size-8 shrink-0 place-items-center rounded-lg border border-error/20 bg-transparent text-error transition-colors hover:bg-error/10"
                           >
                             <Icon name="trash" size={14} />
@@ -2969,7 +3063,28 @@ export default function Dashboard() {
                 Carbs target is calculated from the remaining calories.
               </p>
               <div className="border-t border-divider pt-4"><p className="mb-1 text-[15px] font-medium text-text">Local data</p><p className="m-0 text-[13px] leading-5 text-muted mb-2">Export or restore a JSON backup.</p><div className="flex flex-wrap gap-2"><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-transparent bg-raised px-4 text-[14px] font-medium text-text transition-colors hover:bg-track disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={exportBackup}>Export JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={copyBackup}>Copy JSON</button><button className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40" type="button" onClick={importClipboardBackup}>Import clipboard</button><label className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[11px] border border-divider bg-transparent px-[14px] text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-text disabled:cursor-not-allowed disabled:opacity-40 relative overflow-hidden">Import file<input className="absolute inset-0 h-full w-full cursor-pointer opacity-0" type="file" accept="application/json,.json" onChange={importBackup} /></label></div>{settingsMessage && <p className="mt-3 mb-0 text-sm text-deficit" role="status">{settingsMessage}</p>}</div>
-              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4"><div className="min-w-0"><strong className="text-[15px] font-semibold text-text">Reset data</strong><p className="mt-1 mb-0 text-[13px] text-muted">Permanently clear meals, calories, weight, foods and settings.</p></div><button className="inline-flex min-h-10 items-center justify-center rounded-[11px] border border-error/25 bg-error/10 px-4 text-sm font-medium text-error transition-colors hover:bg-error/15" type="button" onClick={resetData}>Reset</button></div>
+              {recoveryAvailable && (
+                <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4">
+                  <div className="min-w-0">
+                    <strong className="text-[15px] font-semibold text-text">Reset recovery</strong>
+                    <p className="mt-1 mb-0 text-[13px] text-muted">Restore the saved data snapshot from before the first reset.</p>
+                  </div>
+                  <button
+                    className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-[11px] border border-active/40 bg-active/10 px-4 text-sm font-medium text-accent-text transition-colors hover:bg-active/20"
+                    type="button"
+                    onClick={restoreResetRecovery}
+                  >
+                    Restore snapshot
+                  </button>
+                </div>
+              )}
+              <div className="mt-1 flex items-center justify-between gap-4 border-t border-divider pt-4">
+                <div className="min-w-0">
+                  <strong className="text-[15px] font-semibold text-text">Reset daily logs</strong>
+                  <p className="mt-1 mb-0 text-[13px] text-muted">Clear logged foods, daily expenditure and weight. Saved foods, defaults and settings stay intact.</p>
+                </div>
+                <button className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-[11px] border border-error/25 bg-error/10 px-4 text-sm font-medium text-error transition-colors hover:bg-error/15" type="button" onClick={resetData}>Reset</button>
+              </div>
             </div>
           </section>
         </div>
